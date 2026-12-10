@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -7,6 +8,7 @@ import { CALLBACK_URL, createLocalJiraServer, LOCAL_ORIGIN } from './localJiraSe
 const { values } = parseArgs({ options: {
   token: { type: 'boolean', default: false },
   write: { type: 'boolean', default: false },
+  open: { type: 'boolean', default: false },
 } })
 if (values.write && !values.token) {
   console.error('--write requires --token. OAuth mode remains read only.')
@@ -61,4 +63,14 @@ server.listen(5184, '127.0.0.1', () => {
   console.log(values.write
     ? 'Jira changes are written only after every change is checked off and Apply is confirmed.'
     : 'No Jira writes are available in this mode.')
+  if (values.open) openBrowser(LOCAL_ORIGIN)
 })
+
+function openBrowser(url: string) {
+  const [command, args] = process.platform === 'darwin' ? ['open', [url]]
+    : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]]
+      : ['xdg-open', [url]]
+  const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: process.platform === 'win32' })
+  child.on('error', () => console.log(`Could not open a browser automatically; open ${url} yourself.`))
+  child.unref()
+}

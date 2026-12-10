@@ -20,6 +20,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "npm run build && playwright test",
+    "setup": "node scripts/ib1-jira-setup.ts",
     "jira:plan": "node scripts/ib1-jira-plan.ts",
     "jira:sync": "node scripts/ib1-jira-sync.ts",
     "jira:ecu-fields": "node scripts/ib1-jira-ecu-fields.ts",

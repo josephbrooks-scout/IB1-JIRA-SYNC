@@ -22,18 +22,21 @@ local browser workflow below or `npm run jira:sync`.
 
 No OAuth approval is needed for this personal local workflow. Each PH user uses
 their **own** Jira account and permissions; never share an account-backed server
-or credentials. One-time setup on each computer:
+or credentials. One-time setup on each computer (needs Node.js 22.18+ and Git):
 
 ```bash
 git clone https://github.com/josephbrooks-scout/IB1-JIRA-SYNC.git
-cd IB1-JIRA-SYNC
-npm ci
-cp .env.example .env
 ```
 
-In a local editor, set your own Jira email and API token in the ignored `.env`.
-Keep `JIRA_BASE_URL=https://scoutmotors.atlassian.net`. Do not enter secrets in
-chat or the website. Then, each time you use the tool:
+Then double-click **Start IB1 Jira Tickets.command** (macOS) or
+**Start IB1 Jira Tickets.cmd** (Windows) in the `IB1-JIRA-SYNC` folder. On first
+run it installs dependencies, asks for your Jira email and API token (input is
+masked), verifies them with Jira, and saves them only in the ignored `.env`. On
+every run it pulls updates (`git pull --ff-only`), reinstalls if
+`package-lock.json` changed, asks again only if the token stopped working, then
+runs `npm run jira:local:write -- --open`. `npm run setup` runs the same guided
+setup from a terminal. Do not enter secrets in chat or the website. The manual
+equivalent, each time you use the tool:
 
 ```bash
 npm run jira:local:write

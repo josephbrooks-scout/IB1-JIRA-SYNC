@@ -58,50 +58,46 @@ The website processes files in your browser. It never asks for credentials and c
 
 ### Steps
 
-1. **Create your Jira API token.** Go to
-   <https://id.atlassian.com/manage-profile/security/api-tokens>, select **Create API token**, name it
-   `IB1 Jira Tickets`, and copy the token. It is shown only once. Tokens expire; when yours does, create
-   a new one and repeat step 3.
-2. **Download the tool.** In a terminal:
+1. **Install Node.js and Git** if you do not have them: Node.js LTS from <https://nodejs.org>, and Git from
+   <https://git-scm.com/downloads> (macOS asks to install it automatically the first time you use `git`).
+2. **Download the tool.** Open **Terminal** (macOS) or **PowerShell** (Windows) and run:
 
    ```bash
    git clone https://github.com/josephbrooks-scout/IB1-JIRA-SYNC.git
-   cd IB1-JIRA-SYNC
-   npm ci
    ```
 
-3. **Add your credentials.** Copy the settings template. On macOS or Linux:
+   This creates an `IB1-JIRA-SYNC` folder in your home folder.
+3. **Start it.** Open the `IB1-JIRA-SYNC` folder and double-click:
 
-   ```bash
-   cp .env.example .env
-   ```
+   - macOS: **Start IB1 Jira Tickets.command** (the first time, if macOS blocks it, right-click it and
+     choose **Open**).
+   - Windows: **Start IB1 Jira Tickets.cmd** (if Windows SmartScreen warns, choose **More info → Run anyway**).
 
-   On Windows (PowerShell):
+   The first time, it installs the tool and asks for your Jira email and a Jira API token:
+   go to <https://id.atlassian.com/manage-profile/security/api-tokens>, select **Create API token**, name it
+   `IB1 Jira Tickets`, and paste the token when asked (it shows as `*`). The tool checks the token with Jira
+   and saves it only to the `.env` file in that folder. It warns you if your account cannot open
+   PRDFSI-35 or lacks a permission that Apply needs.
 
-   ```powershell
-   Copy-Item .env.example .env
-   ```
-
-   Open `.env` in a text editor and fill in these two lines, then save:
-
-   ```text
-   JIRA_EMAIL=the email you use to sign in to Jira
-   JIRA_API_TOKEN=the token from step 1
-   ```
-
-   Leave every other line unchanged. `.env` is ignored by Git. Never commit it, email it, or paste it
-   into chat.
+Never commit, email, or paste your token or `.env` into chat. Prefer the terminal? `npm run setup` runs the
+same guided setup.
 
 ## 3. Start the app
 
-Each time you use the tool, open a terminal and run:
+Each time you use the tool, double-click **Start IB1 Jira Tickets** in the `IB1-JIRA-SYNC` folder. It:
+
+- downloads the latest version of the tool (when Git is available),
+- asks for a new API token only if yours has expired,
+- starts the app and opens <http://localhost:5184> in your browser.
+
+Keep its window open while you work; close it (or press Ctrl+C) to stop. From a terminal, the equivalent is:
 
 ```bash
 cd IB1-JIRA-SYNC
 npm run jira:local:write
 ```
 
-The command builds the app and starts it. When it is ready, it prints:
+When it is ready, it prints:
 
 ```text
 IB1 Jira Tickets v1.0.0 — local Jira app (compare, review and apply)
@@ -249,17 +245,10 @@ On the website you can also preview tickets without any setup. Load an XML, then
 
 ## 7. Stop, update, and get help
 
-- **Stop the app:** press `Ctrl+C` in its terminal. Closing the browser tab does not stop it.
-- **Update to the latest version:** stop the app, then run:
-
-  ```bash
-  cd IB1-JIRA-SYNC
-  git pull --ff-only
-  npm ci
-  npm run jira:local:write
-  ```
-
-  If `git pull` reports local changes, stop and ask the maintainer. Do not discard them.
+- **Stop the app:** close its window, or press `Ctrl+C` in it. Closing the browser tab does not stop it.
+- **Update to the latest version:** stop the app and double-click **Start IB1 Jira Tickets** again. It
+  downloads updates and reinstalls when needed. If it says it could not check for updates, run
+  `git pull --ff-only` in the folder; if that reports local changes, ask the maintainer. Do not discard them.
 - **Check your version:** it is shown in the page footer and when the app starts.
 - **Get help:** contact the IB1 Jira Tickets maintainer. Include the app version, the step you were on, and
   the exact message. Never send your token or `.env` file.
@@ -268,9 +257,10 @@ On the website you can also preview tickets without any setup. Load an XML, then
 
 | Message or symptom | What to do |
 | --- | --- |
-| `Missing or placeholder JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN` | Fill in `.env` ([setup step 3](#steps)), save it, and start the app again. |
+| `Missing or placeholder JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN` | Run `npm run setup` (or double-click **Start IB1 Jira Tickets**) and enter your email and token. |
+| `Node.js 22.18 or newer is required` | Install the LTS version from <https://nodejs.org>, then double-click the Start file again. |
 | `Port 5184 is already in use` | The app is already running in another terminal. Open <http://localhost:5184>, or press `Ctrl+C` in that terminal and start again. |
-| `Jira request failed (401)` or `(403)` | Your email or token is wrong or expired, or you lack permission. Create a new token, update `.env`, then restart the app. |
+| `Jira did not accept this email and API token`, or `Jira request failed (401)` / `(403)` | Check the email you sign in to Jira with, create a new token, and run `npm run setup` again. |
 | `PRDFSI-35 was not found or your account cannot access it` | Ask your Jira administrator for access to project PRDFSI. |
 | Your ECU is missing from **Live Jira ECU** | Select **Refresh ECU list**. If it is still missing, it is hidden by your permissions or is not under PRDFSI-35. |
 | Red diagnostic address message | Choose the ECU whose summary contains the document's diagnostic address. |
