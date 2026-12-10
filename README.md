@@ -1,6 +1,6 @@
 # IB1 Jira Tickets
 
-Turns IB1 commissioning specifications (raw XML) into Jira tickets: an `Electronic Control Unit` ticket per ECU, a child ticket per block, and nested sub-task tickets for each step. The home page previews the tickets for an IB1 file, and the local Jira app (or `npm run jira:sync`) writes them to Jira and keeps them up to date when new IB1 versions arrive.
+Turns IB1 commissioning specifications (raw XML) into Jira tickets: an `Electronic Control Unit` ticket per ECU, and a child ticket per block whose description carries the block's steps (optionally a sub-task per step). The home page previews the tickets for an IB1 file, and the local Jira app (or `npm run jira:sync`) writes them to Jira and keeps them up to date when new IB1 versions arrive.
 
 **New to the tool?** Start with the [user guide](docs/user-guide.md): one-time setup, the step-by-step
 workflow with screenshots, troubleshooting, and a 10-minute demo script for your team. A five-page
@@ -11,7 +11,7 @@ A secondary page, `Compare IB1 versions` (`#/compare`), compares two IB1 specifi
 
 ## Who This Is For
 
-Factory software integration: get IB1 commissioning content into Jira (project `PRDFSI`) without retyping it, and keep the tickets current when a new IB1 version arrives. Tickets follow the hierarchy: Vehicle/Traveller → `Electronic Control Unit` → `Commissioning Step` block → `Workaround` step sub-task.
+Factory software integration: get IB1 commissioning content into Jira (project `PRDFSI`) without retyping it, and keep the tickets current when a new IB1 version arrives. Tickets follow the hierarchy: Vehicle/Traveller → `Electronic Control Unit` → `Commissioning Step` block (steps in the description; `Workaround` step sub-tasks only in Block + steps mode).
 
 The public web page reads files locally in the browser; they are not uploaded to a server.
 The optional local OAuth app can send the selected XML to its loopback backend for live Jira comparison.
@@ -62,8 +62,8 @@ app with reviewed writes explicitly enabled.
    each decision. Skipping a new block also requires skipping its proposed steps.
    Held changes and file-level blockers cannot be bypassed.
 5. **Confirm the ECU and Apply**. Only checked decisions are written. New
-   `Commissioning Step` blocks go under the selected `Electronic Control Unit`;
-   `Workaround` step sub-tasks go under their respective blocks. Accepting a
+   `Commissioning Step` blocks go under the selected `Electronic Control Unit`
+   (in Block + steps mode, `Workaround` step sub-tasks go under their blocks). Accepting a
    removal marks a ticket not relevant (or labels it if the transition is
    unavailable); it never deletes it.
 6. Select **Compare Jira again** to verify Jira. Apply re-reads Jira before writing and
@@ -72,7 +72,7 @@ app with reviewed writes explicitly enabled.
    transactional: partial failures are reported with issue keys, and require a
    fresh comparison, not replaying the old review.
 
-Browser Apply supports only the confirmed nested PRDFSI hierarchy and existing
+Browser Apply supports the Block only (default) and Block + steps PRDFSI hierarchies and existing
 ECUs. Creating a missing ECU remains an explicit CLI operation. XML without
 stable element IDs or a version is blocked from browser Apply.
 Generated HTML remains supported on **Compare IB1 versions**, but not for Jira
@@ -375,12 +375,12 @@ The home page is the Jira ticket preview. For writing to Jira from the browser, 
 
 ## Jira Ticket Preview (Dry Run)
 
-The home page turns one IB1 XML into the Jira tickets it would create: an `Electronic Control Unit` parent, one `Commissioning Step` child per block, and one `Workaround` sub-task per IB1 step. Each step ticket is nested under its block ticket. Previewing sends nothing to Jira; you review the plan and can export it. The local OAuth app additionally supports live read-only comparison. Use the [local reviewed browser workflow](#ph-team-load-compare-review-apply) or `npm run jira:sync` (below) to write to Jira.
+The home page turns one IB1 XML into the Jira tickets it would create: an `Electronic Control Unit` parent, and one `Commissioning Step` child per block with the block's steps in its description. Previewing sends nothing to Jira; you review the plan and can export it. The local OAuth app additionally supports live read-only comparison. Use the [local reviewed browser workflow](#ph-team-load-compare-review-apply) or `npm run jira:sync` (below) to write to Jira.
 
 - Load the IB1 `.xml`. HTML reports remain supported for document comparison, but ticket creation requires XML until representative report identifiers are validated.
 - On the public site, follow **Load document → Preview tickets → Review changes**. The first two stages only preview the XML; the review stage requires a separate Jira dry-run report. In the local OAuth app, the third step is **Compare live Jira**, which reads Jira directly without importing a report; **Review a CLI report instead** keeps the existing file-based workflow available.
 - Enter an `Existing ECU ticket (optional)` (for example `PRDFSI-150`) to attach the children to it; leave it blank to plan a new ECU ticket. Expand `Find this ECU in Jira` on the ECU card to see its lookup query.
-- Expand **Advanced settings** to change the project, issue types, labels, or ticket structure. `Block + steps` is the default: a block ticket with separate nested step sub-tasks. `Block only` puts step details in the block description; `Step only` creates flat step tickets under the ECU.
+- Expand **Advanced settings** to change the project, issue types, labels, or ticket structure. `Block only` is the default: one block ticket with step details in its description. `Block + steps` adds a `Workaround` sub-task per step; `Step only` creates flat step tickets under the ECU (CLI only).
 - Expand **Download ticket plan** for `Export Jira CSV` (for the Jira Cloud CSV importer) or `Export JSON` (the full plan).
 
 The interface uses the supplied Scout brand reference: Harvest Orange (`#FF5432`), Chalk (`#FAF9F5`), and Moonstone (`#131F26`). System sans-serif and monospace fonts are used until licensed Scout font files and a standalone wordmark asset are supplied; no Scout logo is recreated from the reference image. Added, changed, and removed items use distinct text labels and semantic colors as well as filter counts.

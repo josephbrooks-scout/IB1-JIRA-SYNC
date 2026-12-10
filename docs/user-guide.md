@@ -10,8 +10,7 @@ A printable five-page summary of these steps is available as a
 ```text
 Traveller PRDFSI-35
 └── Electronic Control Unit (one per IB1 document / ECU)
-    └── Commissioning Step    (one per IB1 block)
-        └── Workaround        (one sub-task per IB1 step)
+    └── Commissioning Step    (one per IB1 block; its steps are listed in the description)
 ```
 
 ## Contents
@@ -126,14 +125,14 @@ Use the IB1 source XML. Generated HTML reports work only on **Compare IB1 versio
 ![Ticket preview with counts and the planned ticket list](images/02-ticket-preview.png)
 
 - The counts show **Normal blocks**, **Base / BBR blocks**, **Steps**, **Tickets**, and **Warnings**.
-- Each block becomes a **Commissioning Step** ticket under the ECU. Each step becomes a **Workaround**
-  sub-task under its block. Base / BBR blocks (marked `standardIBNB="true"` in the XML) show a
+- Each block becomes one **Commissioning Step** ticket under the ECU. Its steps are not separate tickets;
+  each step's full detail is in the block's description. Base / BBR blocks (marked `standardIBNB="true"` in the XML) show a
   **Base / BBR** badge and keep the `standard-block` label.
 - Select any ticket to see exactly what will be written. **Jira markup** shows the raw description.
 - Read the warnings in the yellow box. Identity problems, such as missing IDs or a missing version, will
   block Apply.
-- Leave **Advanced settings** unchanged. Browser Apply requires the default **Block + steps** structure
-  and issue types.
+- Leave **Advanced settings** unchanged. The default ticket structure is **Block only**. **Block + steps**
+  also creates a Workaround sub-task per step; **Step only** cannot be applied from the browser.
 
 ### Step 3: Select the matching ECU
 
@@ -187,8 +186,7 @@ Good to know:
 
 ![Apply panel showing the destination, the ready summary, and the confirmation](images/04-apply-ready.png)
 
-1. In **Apply to Jira**, check the destination: `PRDFSI-35 → your ECU → Commissioning Step blocks →
-   Workaround steps`.
+1. In **Apply to Jira**, check the destination: `PRDFSI-35 → your ECU → Commissioning Step blocks`.
 2. Read the **Ready** summary, for example *9 tickets to create · 1 ticket to update · 1 ticket to mark Not
    Relevant*. Until every change is checked off, this area tells you what is left.
 3. Select **I confirm this is the correct ECU and authorize only my checked decisions to be applied to

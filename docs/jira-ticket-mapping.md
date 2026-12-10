@@ -9,8 +9,8 @@ Code: [src/jira/ib1JiraPlan.ts](../src/jira/ib1JiraPlan.ts) (mapping) and [src/j
 ```text
 Vehicle / Traveller ticket (e.g. PRDFSI-35)      not touched by the tool
 └── Electronic Control Unit ticket (e.g. PRDFSI-150)   one per IB1 / ECU-ID
-    └── Commissioning Step block ticket                one per BLOCK (default)
-        └── Workaround step sub-task                    one per STEP / HMI-STEP
+    └── Commissioning Step block ticket                one per BLOCK; steps are in its description (default)
+        └── Workaround step sub-task                    one per STEP / HMI-STEP (only in Block + steps mode)
 ```
 
 The PRDFSI project exposes `Commissioning Step` as a standard issue type and `Workaround` as a sub-task issue type. This lets Jira represent the IB1 parent/child relationship instead of placing block and step tickets as siblings. Configure alternative project issue types with `JIRA_CHILD_ISSUE_TYPE` and `JIRA_STEP_ISSUE_TYPE`; the step issue type must be a sub-task type.
@@ -30,7 +30,7 @@ If no `ECU-ID` exists, the 4-character prefix of the IB1 name is used and a warn
 
 ## Child tickets
 
-**Nested mode (default):** one `Commissioning Step` ticket per block, titled with the block name, and one `Workaround` sub-task per `STEP`/`HMI-STEP`, titled `[block name] step name`. The block description includes the ECU name and ID, IB1 source, block description and parameters, and a `Steps` overview table (#, Step, Action, Runs inside). Each step sub-task gets its own full step detail:
+**Block-only mode (default, `--granularity block`):** one `Commissioning Step` ticket per block, titled with the block name, and no step tickets. The block description includes the ECU name and ID, IB1 source, block description and parameters, a `Steps` overview table (#, Step, Action, Runs inside), and then a `Step N: name` section with the full detail of each `STEP`/`HMI-STEP`:
 
 The ECU name comes from the matched ECU ticket's Jira **Summary** when syncing to an existing ECU; when creating a new ECU, it comes from the IB1 name.
 
@@ -38,9 +38,9 @@ The ECU name comes from the matched ECU ticket's Jira **Summary** when syncing t
 - the step description, REST request with request body and expected output, diagnostic service and parameters, wait time, HMI parameters, and TIS;
 - `Conditional handling` for branch content such as "Abort button actuated".
 
-A change to a block updates the block ticket; a change to an individual step updates that step sub-task. Each ticket is independently reviewed before apply.
+A change to a block or any of its steps updates that block ticket. Each ticket is independently reviewed before apply.
 
-**Block-only mode (`--granularity block`):** steps are included in each block ticket description. **Step-only mode (`--granularity step`):** step tickets are flat children of the ECU, and blocks without steps become a single ticket.
+**Block + steps mode (`--granularity nested`):** additionally creates one `Workaround` sub-task per step, titled `[block name] step name`, carrying that step's detail; a step change then updates the sub-task. Browser Apply accepts this mode when chosen under **Advanced settings**. **Step-only mode (`--granularity step`, CLI only):** step tickets are flat children of the ECU, and blocks without steps become a single ticket.
 
 Structure handling:
 
@@ -83,7 +83,7 @@ The key is scoped by ECU because IB1 revision notes show UUIDs being copied betw
 | Situation | What happens |
 | --- | --- |
 | New block | `Commissioning Step` ticket created under the ECU |
-| New step | `Workaround` sub-task created under its block ticket |
+| New step | Added to its block ticket's description (Block + steps mode: `Workaround` sub-task under the block) |
 | Content changed | Presented for review: accept incoming, keep current, or manually merge summary/description. Accepted changes reopen the ticket (or add `ib1-spec-changed`) |
 | Only version or date changed | Presented for review; acceptance refreshes the hidden property without changing status |
 | Same content | Nothing written |

@@ -101,10 +101,18 @@ describe('buildJiraTicketPlan', () => {
     expect(ecuIdFromSummary(summary)).toBe(expected)
   })
 
-  it('creates one block ticket and nested step tickets by default', () => {
+  it('creates only block tickets by default, with the step details in each block description', () => {
     const result = buildJiraTicketPlan(parse(fixture), 'ib1-jira-sample.xml')
+    const blocks = result.tickets.filter((ticket) => ticket.kind === 'block')
 
-    expect(result.options.granularity).toBe('nested')
+    expect(result.options.granularity).toBe('block')
+    expect(result.tickets.length).toBe(blocks.length)
+    expect(blocks.find((ticket) => ticket.summary === 'ECU Reset')?.sections).toContainEqual({ kind: 'heading', title: 'Step 1: ECU Reset [1101]' })
+  })
+
+  it('creates one block ticket and nested step tickets in Block + steps mode', () => {
+    const result = buildJiraTicketPlan(parse(fixture), 'ib1-jira-sample.xml', { granularity: 'nested' })
+
     const blocks = result.tickets.filter((ticket) => ticket.kind === 'block')
     const steps = result.tickets.filter((ticket) => ticket.kind !== 'block')
 
@@ -216,7 +224,7 @@ describe('exporters', () => {
   })
 
   it('nests step subtasks under their block rows in Jira CSV', () => {
-    const nestedPlan = buildJiraTicketPlan(parse(fixture), 'ib1-jira-sample.xml')
+    const nestedPlan = buildJiraTicketPlan(parse(fixture), 'ib1-jira-sample.xml', { granularity: 'nested' })
     const csv = toJiraCsv(nestedPlan)
 
     expect(csv).toContain('"3","1","","ECU Reset","Commissioning Step"')

@@ -8,7 +8,7 @@ import { compareOffline, importJiraCsv, mergeSnapshots, nextExportJql, parseCsv,
 const root: SnapshotIssue = { key: 'PRDFSI-35', id: '1', parentKey: '', summary: 'Traveller', description: '', labels: [], issueType: 'Initiative', status: 'To Do' }
 const ecu: SnapshotIssue = { ...root, key: 'PRDFSI-90', id: '2', parentKey: root.key, issueType: 'Electronic Control Unit' }
 const fixture = readFileSync(new URL('./fixtures/ib1-jira-sample.xml', import.meta.url), 'utf8')
-const plan = buildJiraTicketPlan(new DOMParser().parseFromString(fixture, 'text/xml') as unknown as XmlNode, 'test.xml')
+const plan = buildJiraTicketPlan(new DOMParser().parseFromString(fixture, 'text/xml') as unknown as XmlNode, 'test.xml', { granularity: 'nested' })
 
 describe('offline Jira CSV snapshots', () => {
   it('handles BOM, duplicate labels, commas, multiline descriptions, escaped quotes and trailing empty cells', () => {

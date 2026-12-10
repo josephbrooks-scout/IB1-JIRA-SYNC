@@ -251,7 +251,7 @@ export function JiraPreview({ hidden }: { hidden?: boolean }) {
               <div className="jira-options__granularity">
                 <span>Ticket structure</span>
                 <div className="status-segment jira-segment" role="group" aria-label="Ticket granularity">
-                  {(['nested', 'block', 'step'] as const).map((value) => (
+                  {(['block', 'nested', 'step'] as const).map((value) => (
                     <button
                       key={value}
                       type="button"

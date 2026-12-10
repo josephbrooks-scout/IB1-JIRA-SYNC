@@ -27,7 +27,7 @@ export const DEFAULT_JIRA_PLAN_OPTIONS: JiraPlanOptions = {
   childIssueType: 'Commissioning Step',
   stepIssueType: 'Workaround',
   ecuIssueKey: '',
-  granularity: 'nested',
+  granularity: 'block',
   extraLabels: [],
 }
 

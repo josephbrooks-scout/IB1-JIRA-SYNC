@@ -357,11 +357,11 @@ export function createLocalJiraServer(options: ServerOptions) {
         }
         const syncPlan = planSync(plan, state, syncOptions)
         if (!plan.source.version.trim()) syncPlan.blockers.push('The document has no version. Use a versioned IB1 XML before applying changes.')
-        if (allowWrites && (plan.options.granularity !== 'nested'
+        if (allowWrites && (plan.options.granularity === 'step'
           || plan.options.ecuIssueType !== DEFAULT_JIRA_PLAN_OPTIONS.ecuIssueType
           || plan.options.childIssueType !== DEFAULT_JIRA_PLAN_OPTIONS.childIssueType
-          || plan.options.stepIssueType !== DEFAULT_JIRA_PLAN_OPTIONS.stepIssueType)) {
-          syncPlan.blockers.push('Browser Apply requires Block + steps with Electronic Control Unit -> Commissioning Step -> Workaround issue types. Restore the default planning settings.')
+          || (plan.options.granularity === 'nested' && plan.options.stepIssueType !== DEFAULT_JIRA_PLAN_OPTIONS.stepIssueType))) {
+          syncPlan.blockers.push('Browser Apply requires Block only (or Block + steps) with Electronic Control Unit -> Commissioning Step (-> Workaround) issue types. Restore the default planning settings.')
         }
         const snapshot = snapshotId(plan, state, syncOptions)
         const review = buildReviewFile(syncPlan, plan.source.fileName, '')

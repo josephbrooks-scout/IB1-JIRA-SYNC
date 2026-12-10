@@ -340,7 +340,7 @@ export function ReviewPage({ hidden, liveReport, onApply, onCompareAgain }: {
               <div className="review-apply__heading">
                 <p className="eyebrow">Final step</p>
                 <h3>Apply to Jira</h3>
-                <p>Destination: <strong>PRDFSI-35 → {currentFile?.ecuKey} → Commissioning Step blocks → Workaround steps</strong></p>
+                <p>Destination: <strong>PRDFSI-35 → {currentFile?.ecuKey} → Commissioning Step blocks{currentFile?.actions.some(action => action.parentIbKey) ? ' → Workaround steps' : ''}</strong></p>
               </div>
               {reviewComplete && totalActions > 0 && currentFile
                 ? <p className="review-apply__summary"><strong>Ready:</strong> {applySummary(currentFile, decisions[currentFile.reviewId])}</p>

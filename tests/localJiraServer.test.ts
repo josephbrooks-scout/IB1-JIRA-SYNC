@@ -85,7 +85,7 @@ function mockAtlassian() {
 }
 
 const xml = readFileSync(new URL('./fixtures/ib1-jira-sample.xml', import.meta.url), 'utf8')
-const comparisonOptions = { ...DEFAULT_JIRA_PLAN_OPTIONS, ecuIssueKey: 'PRDFSI-90' }
+const comparisonOptions = { ...DEFAULT_JIRA_PLAN_OPTIONS, granularity: 'nested' as const, ecuIssueKey: 'PRDFSI-90' }
 const comparisonInput = { xml, fileName: 'sample.xml', options: comparisonOptions }
 const ecu: JiraIssueRef = {
   key: 'PRDFSI-90',
@@ -210,6 +210,19 @@ describe('reviewed browser apply', () => {
     expect(fresh.files[0].actions.every(action => action.type === 'unchanged')).toBe(true)
   })
 
+  it('creates only block tickets, with step details in their descriptions, in the default Block only mode', async () => {
+    const jira = writableAtlassian()
+    const { request } = await setup(jira.fetchImpl, Date.now, true, true)
+    const input = { ...comparisonInput, options: { ...DEFAULT_JIRA_PLAN_OPTIONS, ecuIssueKey: 'PRDFSI-90' } }
+    const review = parseReviewReport(await (await request('/api/jira/compare', compareRequest('', input))).text()).files[0]
+    expect(review.blockers).toEqual([])
+    const response = await request('/api/jira/apply', compareRequest('', { reviewId: review.reviewId, actions: decisionsFor(review) }))
+    expect(response.status).toBe(200)
+    expect(jira.children.length).toBe(review.actions.length)
+    expect(jira.children.every(child => child.fields.issuetype?.name === 'Commissioning Step' && child.fields.parent?.key === ecu.key)).toBe(true)
+    expect(String(jira.children.find(child => child.fields.summary === 'ECU Reset')?.fields.description)).toContain('Step 1: ECU Reset')
+  })
+
   it('applies selected incoming and merged content while skipping a block and its steps', async () => {
     const jira = writableAtlassian()
     const { request } = await setup(jira.fetchImpl, Date.now, true, true)
@@ -265,7 +278,7 @@ describe('reviewed browser apply', () => {
   it.each([
     ['missing document name', { xml: xml.replace('<NAME>0099_Test_ECU</NAME>', '') }],
     ['missing version', { xml: xml.replace('version="2.0"', '') }],
-    ['flat hierarchy', { options: { ...comparisonOptions, granularity: 'block' } }],
+    ['step-only tickets', { options: { ...comparisonOptions, granularity: 'step' } }],
     ['wrong step type', { options: { ...comparisonOptions, stepIssueType: 'Task' } }],
   ])('blocks applying %s', async (_name, update) => {
     const jira = writableAtlassian()
