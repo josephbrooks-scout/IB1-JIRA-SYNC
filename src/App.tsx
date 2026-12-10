@@ -9,6 +9,9 @@ type AppMode = 'compare' | 'jira' | 'review'
 // The Jira planner is the home page; comparison and approvals are separate review pages.
 const COMPARE_HASH = '#/compare'
 const REVIEW_HASH = '#/review'
+const LOCAL_APP = window.location.origin === 'http://localhost:5184'
+const REPOSITORY_URL = 'https://github.com/josephbrooks-scout/IB1-JIRA-SYNC'
+const USER_GUIDE_URL = `${REPOSITORY_URL}/blob/main/docs/user-guide.md`
 const modeFromHash = (): AppMode =>
   window.location.hash === COMPARE_HASH ? 'compare' : window.location.hash === REVIEW_HASH ? 'review' : 'jira'
 
@@ -332,8 +335,20 @@ function App() {
             </nav>
           ) : null}
           <h1>{mode === 'jira' ? 'IB1 Jira Tickets' : mode === 'compare' ? 'Compare versions' : 'Review Jira changes'}</h1>
+          <p className="topbar__tagline">
+            {mode === 'jira'
+              ? 'Turn IB1 commissioning specifications into reviewed Jira tickets.'
+              : mode === 'compare'
+                ? 'Compare two IB1 specification versions side by side.'
+                : 'Review a Jira dry-run report and export your approvals.'}
+          </p>
         </div>
         <div className="topbar__actions">
+          <span className="environment-badge" title={LOCAL_APP
+            ? 'Served by the local Jira app on this computer'
+            : 'Documents are processed in this browser and never uploaded'}>
+            {LOCAL_APP ? 'Local Jira app' : 'Preview · files stay in your browser'}
+          </span>
           {mode === 'jira' ? (
             <>
               <a className="subpage-link" href={COMPARE_HASH}>Compare IB1 versions <span aria-hidden="true">→</span></a>
@@ -430,6 +445,12 @@ function App() {
         </section>
       )}
       </div>
+      <footer className="app-footer">
+        <span>IB1 Jira Tickets v{__APP_VERSION__}</span>
+        <span>Scout Motors · Factory software</span>
+        <a href={USER_GUIDE_URL} target="_blank" rel="noreferrer">User guide</a>
+        <a href={REPOSITORY_URL} target="_blank" rel="noreferrer">Project on GitHub</a>
+      </footer>
     </main>
   )
 }

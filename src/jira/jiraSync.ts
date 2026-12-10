@@ -31,7 +31,25 @@ export type SyncOptions = {
   removedStatus: string
   diagAddressField: string
   diagnosticAddressField: string
+  // Jira field names whose values on the ECU ticket are copied to each new block ticket.
+  inheritedEcuFields: string[]
 }
+
+export const DEFAULT_INHERITED_ECU_FIELDS = [
+  'Assignee',
+  'Scout Part No. (Target Part)',
+  'Main System and System Teams',
+  'Diagnostic Class',
+  'Interface Deviation',
+  'DRE',
+  'Diag DRE',
+  'Cop-Degree',
+  'Optioncode',
+  'Diag Address',
+  'Diagnostic Address',
+  'Purchasing Lead',
+  'DOIP Node',
+]
 
 export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   parentKey: '',
@@ -45,6 +63,7 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   removedStatus: 'Not Relevant',
   diagAddressField: 'Diag Address',
   diagnosticAddressField: 'Diagnostic Address',
+  inheritedEcuFields: DEFAULT_INHERITED_ECU_FIELDS,
 }
 
 export type ExistingChild = {
@@ -224,6 +243,9 @@ export function planSync(inputPlan: JiraTicketPlan, state: JiraState, options: S
     if (!child.property) {
       unmanaged.push(child)
     } else if (child.property.ibName === source.ibName) {
+      if (managed.has(child.property.key)) {
+        blockers.push(`Several Jira tickets use sync key ${child.property.key}. Resolve duplicate managed tickets before applying.`)
+      }
       managed.set(child.property.key, child)
     } else {
       otherDocuments.set(child.property.ibName, (otherDocuments.get(child.property.ibName) ?? 0) + 1)
@@ -246,6 +268,7 @@ export function planSync(inputPlan: JiraTicketPlan, state: JiraState, options: S
 
   const claimed = new Set<string>()
   const managedByKey = new Map(Array.from(managed.values(), (child) => [child.property!.key, child]))
+  const matchedParents = new Map(Array.from(managedByKey, ([ibKey, child]) => [ibKey, child.key]))
 
   plan.tickets.forEach((ticket) => {
     const hash = ticketContentHash(ticket)
@@ -255,7 +278,7 @@ export function planSync(inputPlan: JiraTicketPlan, state: JiraState, options: S
       const property = existing.property!
 
       const expectedParent = ticket.parentIbKey
-        ? managedByKey.get(ticket.parentIbKey)?.key
+        ? matchedParents.get(ticket.parentIbKey)
         : state.ecuKey
 
       if (existing.issueType && existing.issueType !== ticket.issueType) {
@@ -307,12 +330,17 @@ export function planSync(inputPlan: JiraTicketPlan, state: JiraState, options: S
       return
     }
 
-    const match = unmanaged.find((child) => !claimed.has(child.key) && looksLikeTicket(child.summary, ticket))
+    const namedMatches = unmanaged.filter((child) => !claimed.has(child.key) && looksLikeTicket(child.summary, ticket))
+    const expectedParent = ticket.parentIbKey ? matchedParents.get(ticket.parentIbKey) : state.ecuKey
+    const scopedMatches = namedMatches.filter(child => child.parentKey === expectedParent && child.issueType === ticket.issueType)
+    const match = scopedMatches.length === 1 ? scopedMatches[0] : namedMatches[0]
 
     if (match) {
       claimed.add(match.key)
+      const safeToAdopt = scopedMatches.length === 1
+      if (options.adopt && safeToAdopt) matchedParents.set(ticket.ibKey, match.key)
       actions.push(
-        options.adopt
+        options.adopt && safeToAdopt
           ? {
               type: 'adopt',
               summary: ticket.summary,
@@ -328,7 +356,9 @@ export function planSync(inputPlan: JiraTicketPlan, state: JiraState, options: S
               ticket,
               current: { summary: match.summary, description: match.description, status: match.status },
               hash,
-              held: `possible duplicate of ${match.key} "${match.summary}" — rerun with --adopt to link it instead`,
+              held: !safeToAdopt
+                ? `possible duplicate of ${match.key} "${match.summary}" — matching Jira type and parent are missing or ambiguous. Resolve in Jira before linking.`
+                : `possible duplicate of ${match.key} "${match.summary}" — to link it instead, compare again with existing-ticket linking enabled (CLI: --adopt)`,
             },
       )
     } else {
@@ -348,7 +378,7 @@ export function planSync(inputPlan: JiraTicketPlan, state: JiraState, options: S
         status: child.status,
         property: child.property!,
         reason: `no longer in ${source.ibName} v${source.version}`,
-        held: options.allowRemovals ? undefined : 'removals need review — rerun with --allow-removals',
+        held: options.allowRemovals ? undefined : 'removals need review: mark the ticket Not Relevant or keep it',
       })
     }
   })
@@ -373,7 +403,7 @@ export function planSync(inputPlan: JiraTicketPlan, state: JiraState, options: S
   const updates = actions.filter((action) => action.type === 'update').length
 
   if (updates > options.maxUpdates) {
-    blockers.push(`${updates} tickets would be updated and reopened, above the limit of ${options.maxUpdates}. Rerun with --max-updates ${updates} if expected.`)
+    blockers.push(`${updates} tickets would be updated and reopened, above the limit of ${options.maxUpdates}. Check that this IB1 change is expected; if so, apply it with the CLI using --max-updates ${updates}.`)
   }
 
   return { plan, ecuKey: state.ecuKey, blockers, notes, actions }
@@ -413,6 +443,7 @@ export async function applySync(
 ): Promise<SyncResult> {
   const held = syncPlan.actions.filter((action, index) => {
     const decision = decisions?.[reviewActionId(action, index)]
+    if (decision?.choice === 'keep') return false
     return action.held && !(action.type === 'remove' && decision?.choice === 'accept' && decision.checked)
   }).length
 
@@ -465,6 +496,8 @@ export async function applySync(
     syncedAt: now().toISOString(),
   })
   const versionLabel = `${plan.source.ibName} v${plan.source.version}`
+  let inheritedFields: Promise<InheritedEcuFields> | undefined
+  let warnedInherited = false
 
   for (const [index, action] of syncPlan.actions.entries()) {
     const decision = decisions?.[reviewActionId(action, index)]
@@ -528,6 +561,28 @@ export async function applySync(
           [{ key: SYNC_PROPERTY, value: propertyFor(ticket, hash) }],
         )
         issueKeysByTicket.set(ticket.ibKey, outcome.issueKey)
+
+        if (ticket.kind === 'block' && options.inheritedEcuFields.length) {
+          const blockKey = outcome.issueKey
+          const ecuForFields = ecuKey
+          inheritedFields ??= readInheritedEcuFields(api, ecuForFields, options.inheritedEcuFields)
+
+          try {
+            const inherited = await inheritedFields
+            const copied = Object.keys(inherited.values)
+
+            if (copied.length) await api.editIssue(blockKey, inherited.values)
+            outcome.detail = [
+              copied.length
+                ? `copied from ECU: ${copied.map((id) => inherited.values[id] === null ? `${inherited.names[id]} (none)` : inherited.names[id]).join(', ')}`
+                : '',
+              ...(warnedInherited ? [] : inherited.warnings),
+            ].filter(Boolean).join('; ') || undefined
+            warnedInherited = true
+          } catch (error) {
+            outcome.detail = `created, but ECU fields were not copied: ${errorMessage(error)}`
+          }
+        }
       } else if (action.type === 'update') {
         const ticket = action.ticket!
         const key = action.issueKey!
@@ -551,8 +606,14 @@ export async function applySync(
       } else if (action.type === 'adopt') {
         const ticket = action.ticket!
 
-        await api.editIssue(action.issueKey!, {}, ticket.labels)
-        await api.setProperty(action.issueKey!, SYNC_PROPERTY, propertyFor(ticket, action.hash!))
+        const fields = decision?.choice === 'merge'
+          ? { summary: decision.summary!, description: decision.description! }
+          : {}
+        const hash = decision?.choice === 'merge'
+          ? mergedContentHash(decision.summary!, decision.description!)
+          : action.hash!
+        await api.editIssue(action.issueKey!, fields, ticket.labels)
+        await api.setProperty(action.issueKey!, SYNC_PROPERTY, propertyFor(ticket, hash))
         await api.addComment(
           action.issueKey!,
           `Linked to IB1 ${ticket.kind === 'block' ? 'block' : 'step'} "${ticket.summary}" from *${versionLabel}*. Future IB1 changes will update this ticket.`,
@@ -594,6 +655,122 @@ export async function applySync(
 
 function ecuWikiDescription(plan: JiraTicketPlan) {
   return toJiraWikiMarkup(plan.ecu.sections, `ib1:${plan.ecu.ecuId}:ecu`)
+}
+
+export type InheritedEcuFields = {
+  // Writable values keyed by Jira field ID; empty ECU fields are omitted, except a null assignee.
+  values: Record<string, unknown>
+  names: Record<string, string>
+  warnings: string[]
+}
+
+// An empty ECU assignee is copied as "Unassigned" so Jira's project default assignee is not left on the block.
+const COPY_EMPTY_FIELD_IDS = new Set(['assignee'])
+
+export async function readInheritedEcuFields(api: JiraApi, ecuKey: string, fieldNames: string[]): Promise<InheritedEcuFields> {
+  const result: InheritedEcuFields = { values: {}, names: {}, warnings: [] }
+  const jiraFields = await api.getFields()
+
+  for (const name of fieldNames) {
+    const named = jiraFields.filter((field) => field.name.trim().toLowerCase() === name.trim().toLowerCase())
+    const systemFields = named.filter((field) => !field.id.startsWith('customfield_'))
+    const matches = named.length > 1 && systemFields.length === 1 ? systemFields : named
+
+    if (matches.length === 1) {
+      result.names[matches[0].id] = matches[0].name
+    } else {
+      result.warnings.push(matches.length
+        ? `Jira has ${matches.length} fields named "${name}"; it was not copied`
+        : `Jira has no field named "${name}"`)
+    }
+  }
+
+  const ids = Object.keys(result.names)
+  if (!ids.length) return result
+
+  const ecu = await api.getIssue(ecuKey, [], ids)
+  if (!ecu) throw new Error(`ECU ticket ${ecuKey} is not visible to this account.`)
+
+  for (const id of ids) {
+    const value = toWritableFieldValue(ecu.fields[id])
+    if (!isEmptyFieldValue(value)) result.values[id] = value
+    else if (COPY_EMPTY_FIELD_IDS.has(id)) result.values[id] = null
+  }
+
+  return result
+}
+
+// Read responses include display-only keys (self, value, avatars); Jira writes need just the identifier.
+export function toWritableFieldValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(toWritableFieldValue).filter((item) => !isEmptyFieldValue(item))
+  if (!value || typeof value !== 'object') return value
+
+  const record = value as Record<string, unknown>
+  if (typeof record.accountId === 'string') return { accountId: record.accountId }
+  if (typeof record.id === 'string' || typeof record.id === 'number') {
+    return { id: String(record.id), ...(record.child ? { child: toWritableFieldValue(record.child) } : {}) }
+  }
+
+  return value
+}
+
+function isEmptyFieldValue(value: unknown) {
+  return value === null || value === undefined || (typeof value === 'string' && !value.trim())
+    || (Array.isArray(value) && !value.length)
+}
+
+export type EcuFieldBackfill = {
+  key: string
+  summary: string
+  fields: string[]
+  ok: boolean
+  error?: string
+}
+
+// Fills only empty inherited fields on existing tool-managed block tickets; values people entered are kept,
+// except fields named in replaceFields, which are set to the ECU value whenever they differ.
+export async function backfillEcuFields(
+  api: JiraApi,
+  ecuKey: string,
+  options: { fieldNames: string[]; blockIssueType: string; apply: boolean; replaceFields?: string[] },
+): Promise<{ warnings: string[]; blocks: EcuFieldBackfill[] }> {
+  const inherited = await readInheritedEcuFields(api, ecuKey, options.fieldNames)
+  const ids = Object.keys(inherited.values)
+  const replace = new Set((options.replaceFields ?? []).map((name) => name.trim().toLowerCase()))
+  const children = await api.searchIssues(`parent = ${ecuKey} ORDER BY key ASC`, [SYNC_PROPERTY])
+  const blocks = children.filter((issue) =>
+    issue.fields.issuetype?.name === options.blockIssueType && parseSyncProperty(issue.properties?.[SYNC_PROPERTY]) !== null)
+  const results: EcuFieldBackfill[] = []
+
+  for (const block of ids.length ? blocks : []) {
+    const entry: EcuFieldBackfill = { key: block.key, summary: block.fields.summary ?? '', fields: [], ok: true }
+
+    try {
+      const current = await api.getIssue(block.key, [], ids)
+      if (!current) throw new Error('Block is no longer visible.')
+
+      const missing = Object.fromEntries(ids
+        .filter((id) => {
+          const blockValue = toWritableFieldValue(current.fields[id])
+          const ecuValue = inherited.values[id]
+
+          return replace.has(inherited.names[id].toLowerCase())
+            ? JSON.stringify(isEmptyFieldValue(blockValue) ? null : blockValue) !== JSON.stringify(ecuValue)
+            : isEmptyFieldValue(blockValue) && !isEmptyFieldValue(ecuValue)
+        })
+        .map((id) => [id, inherited.values[id]]))
+
+      entry.fields = Object.keys(missing).map((id) => inherited.names[id])
+      if (options.apply && entry.fields.length) await api.editIssue(block.key, missing)
+    } catch (error) {
+      entry.ok = false
+      entry.error = errorMessage(error)
+    }
+
+    results.push(entry)
+  }
+
+  return { warnings: inherited.warnings, blocks: results }
 }
 
 async function createEcuTicket(

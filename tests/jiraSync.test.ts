@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMParser } from '@xmldom/xmldom'
 import { buildJiraTicketPlan, type JiraPlanOptions, type XmlNode } from '../src/jira/ib1JiraPlan.ts'
 import {
@@ -12,6 +12,7 @@ import {
 } from '../src/jira/jiraClient.ts'
 import {
   applySync,
+  backfillEcuFields,
   compareVersions,
   DEFAULT_SYNC_OPTIONS,
   planSync,
@@ -68,7 +69,7 @@ class FakeJira implements JiraApi {
     return Array.from(this.issues.values()).filter((issue) => issue.parent === parent)
   }
 
-  private ref(issue: FakeIssue, properties: string[]): JiraIssueRef {
+  private ref(issue: FakeIssue, properties: string[], extraFields: string[] = []): JiraIssueRef {
     return {
       key: issue.key,
       fields: {
@@ -77,6 +78,7 @@ class FakeJira implements JiraApi {
         status: { name: issue.status },
         labels: issue.labels,
         issuetype: { name: issue.issueType },
+        ...Object.fromEntries(extraFields.map((id) => [id, issue.fields[FIELD_NAMES[id]] ?? null])),
       },
       properties: Object.fromEntries(properties.filter((name) => name in issue.properties).map((name) => [name, issue.properties[name]])),
     }
@@ -96,10 +98,10 @@ class FakeJira implements JiraApi {
       .map((issue) => this.ref(issue, properties))
   }
 
-  async getIssue(key: string, properties: string[] = []) {
+  async getIssue(key: string, properties: string[] = [], extraFields: string[] = []) {
     const issue = this.issues.get(key)
 
-    return issue ? this.ref(issue, properties) : null
+    return issue ? this.ref(issue, properties, extraFields) : null
   }
 
   async createIssue(fields: Record<string, unknown>, properties: JiraIssueProperty[] = []) {
@@ -127,7 +129,10 @@ class FakeJira implements JiraApi {
 
     const issue = this.issues.get(key)!
 
-    Object.assign(issue, fields)
+    for (const [id, value] of Object.entries(fields)) {
+      if (id in FIELD_NAMES) issue.fields[FIELD_NAMES[id]] = value
+      else Object.assign(issue, { [id]: value })
+    }
     issue.labels = Array.from(new Set([...issue.labels, ...labelsToAdd]))
   }
 
@@ -164,11 +169,19 @@ class FakeJira implements JiraApi {
   }
 
   async getFields(): Promise<JiraField[]> {
-    return [
-      { id: 'customfield_1', name: 'Diag Address' },
-      { id: 'customfield_2', name: 'Diagnostic Address' },
-    ]
+    return Object.entries(FIELD_NAMES).map(([id, name]) => ({ id, name }))
   }
+}
+
+const FIELD_NAMES: Record<string, string> = {
+  assignee: 'Assignee',
+  customfield_1: 'Diag Address',
+  customfield_2: 'Diagnostic Address',
+  customfield_3: 'Scout Part No. (Target Part)',
+  customfield_4: 'Optioncode',
+  customfield_5: 'Main System and System Teams',
+  customfield_6: 'Interface Deviation',
+  customfield_7: 'PR Number',
 }
 
 function makePlan(xml = fixture, options: Partial<JiraPlanOptions> = {}) {
@@ -266,6 +279,94 @@ describe('IB1 → Jira sync', () => {
 
     expect(wrongParent.syncPlan.blockers.join()).toMatch(/requires it under/)
     expect(jira.writes).toBe(writesBeforeMismatch)
+  })
+
+  it('copies ECU fields to new block tickets only, leaving step sub-tasks and PR Number alone', async () => {
+    jira.add({
+      key: 'PRDFSI-150', summary: 'ECU', issueType: 'Electronic Control Unit',
+      fields: {
+        'Diag Address': '0099',
+        'Scout Part No. (Target Part)': 'SP-123',
+        'Main System and System Teams': { self: 'https://x/option/7', value: 'Infotainment', id: '7', child: { value: 'HMI', id: '8' } },
+        Optioncode: '',
+        'PR Number': 'PR-1',
+      },
+    })
+
+    const { result } = await sync(jira, fixture, {}, { granularity: 'nested' })
+    const blocks = jira.children('PRDFSI-150')
+    const steps = blocks.flatMap((block) => jira.children(block.key))
+
+    expect(result.status).toBe('applied')
+    expect(blocks.every((block) => block.fields['Scout Part No. (Target Part)'] === 'SP-123'
+      && block.fields['Diag Address'] === '0099'
+      && JSON.stringify(block.fields['Main System and System Teams']) === JSON.stringify({ id: '7', child: { id: '8' } })
+      && !('Optioncode' in block.fields) && !('PR Number' in block.fields))).toBe(true)
+    expect(steps.length).toBeGreaterThan(0)
+    expect(steps.every((step) => !('Scout Part No. (Target Part)' in step.fields))).toBe(true)
+    expect(result.outcomes.find((outcome) => outcome.issueKey === blocks[0].key)?.detail)
+      .toMatch(/^copied from ECU: Assignee \(none\), Scout Part No\. \(Target Part\), Main System and System Teams, Diag Address(;|$)/)
+  })
+
+  it('gives new blocks the ECU assignee instead of the Jira default, or none when the ECU is unassigned', async () => {
+    jira.add({ key: 'PRDFSI-150', summary: 'ECU', issueType: 'Electronic Control Unit', fields: { 'Diag Address': '0099', Assignee: { accountId: 'lohit', displayName: 'Lohit' } } })
+    jira.add({ key: 'PRDFSI-160', summary: 'Other ECU', issueType: 'Electronic Control Unit', fields: { 'Diag Address': '0098' } })
+    const createIssue = jira.createIssue.bind(jira)
+    jira.createIssue = async (fields, properties) => {
+      const key = await createIssue(fields, properties)
+      jira.issues.get(key)!.fields.Assignee = { accountId: 'project-default' }
+      return key
+    }
+
+    await sync(jira, fixture, {}, { granularity: 'nested' })
+    await sync(jira, fixture.replaceAll('0099', '0098'), {}, { granularity: 'nested' })
+
+    const assignees = (ecuKey: string) => jira.children(ecuKey).map((block) => block.fields.Assignee)
+
+    expect(assignees('PRDFSI-150').length).toBeGreaterThan(0)
+    expect(assignees('PRDFSI-150').every((assignee) => JSON.stringify(assignee) === '{"accountId":"lohit"}')).toBe(true)
+    expect(assignees('PRDFSI-160').length).toBeGreaterThan(0)
+    expect(assignees('PRDFSI-160').every((assignee) => assignee === null)).toBe(true)
+  })
+
+  it('replaces a differing block assignee only when asked', async () => {
+    jira.add({ key: 'PRDFSI-150', summary: 'ECU', issueType: 'Electronic Control Unit', fields: { Assignee: { accountId: 'lohit' } } })
+    jira.add({ key: 'PRDFSI-151', summary: 'Block', issueType: 'Commissioning Step', parent: 'PRDFSI-150', properties: { [SYNC_PROPERTY]: { key: 'ib1:0099:block-a', hash: 'h', ibName: 'n', ibVersion: '1', ecuId: '0099', syncedAt: '' } }, fields: { Assignee: { accountId: 'project-default', displayName: 'Default' } } })
+    const options = { fieldNames: ['Assignee'], blockIssueType: 'Commissioning Step', apply: true }
+
+    expect((await backfillEcuFields(jira, 'PRDFSI-150', options)).blocks[0].fields).toEqual([])
+    expect((await backfillEcuFields(jira, 'PRDFSI-150', { ...options, replaceFields: ['Assignee'] })).blocks[0].fields).toEqual(['Assignee'])
+    expect(jira.issues.get('PRDFSI-151')!.fields.Assignee).toEqual({ accountId: 'lohit' })
+  })
+
+  it('keeps the created block and reports it when copying ECU fields fails', async () => {
+    jira.add({ key: 'PRDFSI-150', summary: 'ECU', issueType: 'Electronic Control Unit', fields: { 'Diag Address': '0099' } })
+    jira.editIssue = async () => { throw new Error('Field customfield_1 is not on the edit screen') }
+
+    const { result } = await sync(jira, fixture, {}, { granularity: 'nested' })
+    const block = result.outcomes.find((outcome) => outcome.type === 'create' && jira.issues.get(outcome.issueKey!)?.parent === 'PRDFSI-150')!
+
+    expect(result.status).toBe('applied')
+    expect(block.ok).toBe(true)
+    expect(block.detail).toMatch(/created, but ECU fields were not copied: .*not on the edit screen/)
+  })
+
+  it('backfills only empty ECU fields on existing IB1 block tickets, and only when applying', async () => {
+    jira.add({ key: 'PRDFSI-150', summary: 'ECU', issueType: 'Electronic Control Unit', fields: { 'Scout Part No. (Target Part)': 'SP-123', Optioncode: 'X1' } })
+    jira.add({ key: 'PRDFSI-151', summary: 'Tool block', issueType: 'Commissioning Step', parent: 'PRDFSI-150', properties: { [SYNC_PROPERTY]: { key: 'ib1:0099:block-a', hash: 'h', ibName: 'n', ibVersion: '1', ecuId: '0099', syncedAt: '' } }, fields: { Optioncode: 'KEEP' } })
+    jira.add({ key: 'PRDFSI-152', summary: 'Hand-made', issueType: 'Commissioning Step', parent: 'PRDFSI-150' })
+    const options = { fieldNames: ['Scout Part No. (Target Part)', 'Optioncode', 'Missing Field'], blockIssueType: 'Commissioning Step' }
+
+    const dryRun = await backfillEcuFields(jira, 'PRDFSI-150', { ...options, apply: false })
+
+    expect(dryRun.warnings).toEqual(['Jira has no field named "Missing Field"'])
+    expect(dryRun.blocks).toEqual([{ key: 'PRDFSI-151', summary: 'Tool block', fields: ['Scout Part No. (Target Part)'], ok: true }])
+    expect(jira.writes).toBe(0)
+
+    await backfillEcuFields(jira, 'PRDFSI-150', { ...options, apply: true })
+
+    expect(jira.issues.get('PRDFSI-151')!.fields).toEqual({ Optioncode: 'KEEP', 'Scout Part No. (Target Part)': 'SP-123' })
+    expect(jira.issues.get('PRDFSI-152')!.fields).toEqual({})
   })
 
   it('blocks a mistyped --vehicle before writing anything', async () => {
@@ -452,7 +553,7 @@ describe('IB1 → Jira sync', () => {
 
   it('does not duplicate hand-made tickets: holds them, or links them with --adopt', async () => {
     jira.add({ key: 'PRDFSI-150', summary: 'ECU', issueType: 'Electronic Control Unit', fields: { 'Diag Address': '0099' } })
-    const manual = jira.add({ key: 'PRDFSI-191', summary: 'button_worker_check', parent: 'PRDFSI-150', status: 'TESTING COMPLETE' })
+    const manual = jira.add({ key: 'PRDFSI-191', summary: 'button_worker_check', issueType: 'Commissioning Step', parent: 'PRDFSI-150', status: 'TESTING COMPLETE' })
 
     const stepMode = await sync(jira)
 
@@ -517,6 +618,42 @@ describe('IB1 → Jira sync', () => {
 })
 
 describe('Jira REST client', () => {
+  it('bounds every request and rejects redirects, including CLI requests', async () => {
+    const fakeFetch = vi.fn<typeof fetch>(async () => Response.json({ key: 'A-1', fields: {} }))
+    const client = createJiraRestClient({ baseUrl: 'https://x', email: 'e', apiToken: 't' }, fakeFetch)
+    await client.getIssue('A-1')
+    expect(fakeFetch.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal)
+    expect(fakeFetch.mock.calls[0][1]?.redirect).toBe('error')
+  })
+
+  it('stops repeated pagination tokens instead of hanging or returning duplicate results', async () => {
+    const fakeFetch = vi.fn<typeof fetch>(async () => Response.json({
+      issues: [{ key: 'A-1', fields: {} }], nextPageToken: 'repeated',
+    }))
+    const client = createJiraRestClient({ baseUrl: 'https://x', email: 'e', apiToken: 't' }, fakeFetch)
+    await expect(client.searchIssues('parent = A-0')).rejects.toThrow('repeated a pagination token')
+    expect(fakeFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    null,
+    {},
+    { issues: [{ key: 'A-1' }] },
+    { issues: [], nextPageToken: 1 },
+    { issues: [], isLast: false },
+  ])('rejects invalid or incomplete Jira search pages: %j', async page => {
+    const fakeFetch = vi.fn<typeof fetch>(async () => Response.json(page))
+    const client = createJiraRestClient({ baseUrl: 'https://x', email: 'e', apiToken: 't' }, fakeFetch)
+    await expect(client.searchIssues('parent = A-0')).rejects.toThrow('invalid or incomplete page')
+  })
+
+  it('does not retry a potentially successful create after a server failure', async () => {
+    const fakeFetch = vi.fn<typeof fetch>(async () => Response.json({ errorMessages: ['Server failure'] }, { status: 503 }))
+    const client = createJiraRestClient({ baseUrl: 'https://x', email: 'e', apiToken: 't' }, fakeFetch)
+    await expect(client.createIssue({ summary: 'New block' })).rejects.toThrow(/503/)
+    expect(fakeFetch).toHaveBeenCalledTimes(1)
+  })
+
   it('authenticates, paginates search results and retries on rate limiting', async () => {
     const calls: Array<{ url: string; init: RequestInit }> = []
     const responses = [
@@ -549,5 +686,20 @@ describe('Jira REST client', () => {
 
     expect(await client.getIssue('MISSING')).toBeNull()
     await expect(client.createIssue({})).rejects.toThrow(/400.*summary: Field required/)
+  })
+
+  it('edits with normal notifications when the account may not suppress them', async () => {
+    const urls: string[] = []
+    const fakeFetch = (async (url: string) => {
+      urls.push(url)
+      return url.includes('notifyUsers=false')
+        ? Response.json({ errorMessages: ['To discard the user notification either admin or project admin permissions are required.'] }, { status: 403 })
+        : new Response(null, { status: 204 })
+    }) as unknown as typeof fetch
+    const client = createJiraRestClient({ baseUrl: 'https://x', email: 'e', apiToken: 't' }, fakeFetch)
+
+    await client.editIssue('A-1', { customfield_3: 'SP-123' })
+
+    expect(urls).toEqual(['https://x/rest/api/2/issue/A-1?notifyUsers=false', 'https://x/rest/api/2/issue/A-1'])
   })
 })

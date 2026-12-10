@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { DOMParser } from '@xmldom/xmldom'
-import { buildJiraTicketPlan, type JiraPlanOptions, type XmlNode } from '../src/jira/ib1JiraPlan.ts'
+import { buildJiraTicketPlan, ecuIdFromSummary, type JiraPlanOptions, type XmlNode } from '../src/jira/ib1JiraPlan.ts'
 import { escapeWiki, ticketWikiDescription, toJiraCsv, toPlanJson } from '../src/jira/exporters.ts'
 
 const fixture = readFileSync(new URL('./fixtures/ib1-jira-sample.xml', import.meta.url), 'utf8')
@@ -83,6 +83,22 @@ describe('buildJiraTicketPlan', () => {
     expect(result.tickets[3]).toMatchObject({ kind: 'hmi-step' })
     expect(result.tickets[3].labels).toContain('hmi')
     expect(result.tickets[3].fields.Action).toBe('HMI: Press the window button')
+  })
+
+  it('distinguishes base/BBR blocks from normal blocks using XML metadata, not names or color', () => {
+    const result = buildJiraTicketPlan(parse(fixture), 'sample.xml')
+    const blocks = result.tickets.filter(ticket => ticket.kind === 'block')
+    expect(blocks.filter(ticket => ticket.labels.includes('standard-block')).map(ticket => ticket.sourceId)).toEqual(['block-std'])
+    expect(result.stats.blocks - result.stats.standardBlocks).toBe(3)
+    expect(blocks.find(ticket => ticket.sourceId === 'block-std')?.fields['Standard block']).toContain('yes')
+    expect(blocks.find(ticket => ticket.sourceId === 'block-reset')?.fields['Standard block']).toBe('no')
+  })
+
+  it.each([
+    ['0099_Test_ECU', '0099'], ['IB1_00a1_Sensor', '00A1'], ['0x0044 EPS', '0044'],
+    ['PH ECU', ''], ['00990_Not_an_address', ''], ['Controller 2026', ''],
+  ])('recognizes diagnostic address prefixes in %s', (summary, expected) => {
+    expect(ecuIdFromSummary(summary)).toBe(expected)
   })
 
   it('creates one block ticket and nested step tickets by default', () => {

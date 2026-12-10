@@ -10,6 +10,7 @@ export type JiraIssueRef = {
     labels?: string[]
     issuetype?: { name: string }
     parent?: { key: string }
+    [fieldId: string]: unknown
   }
   properties?: Record<string, unknown>
 }
@@ -32,7 +33,7 @@ export type JiraIssueProperty = {
 
 export interface JiraApi {
   searchIssues(jql: string, properties?: string[]): Promise<JiraIssueRef[]>
-  getIssue(key: string, properties?: string[]): Promise<JiraIssueRef | null>
+  getIssue(key: string, properties?: string[], extraFields?: string[]): Promise<JiraIssueRef | null>
   createIssue(fields: Record<string, unknown>, properties?: JiraIssueProperty[]): Promise<string>
   editIssue(key: string, fields: Record<string, unknown>, labelsToAdd?: string[]): Promise<void>
   setProperty(key: string, propertyKey: string, value: unknown): Promise<void>
@@ -79,9 +80,13 @@ export function createJiraRestClient(connection: JiraConnection, fetchImpl: type
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+        redirect: 'error',
       })
 
-      if ((response.status === 429 || response.status >= 500) && attempt < MAX_ATTEMPTS) {
+      const safeToRetry = method === 'GET' || path === '/rest/api/3/search/jql'
+      if ((response.status === 429 || (response.status >= 500 && safeToRetry)) && attempt < MAX_ATTEMPTS) {
+        await response.body?.cancel()
         const retryAfter = Number(response.headers.get('Retry-After'))
         const delayMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 500 * 2 ** attempt
 
@@ -102,15 +107,29 @@ export function createJiraRestClient(connection: JiraConnection, fetchImpl: type
   return {
     async searchIssues(jql, properties = []) {
       const issues: JiraIssueRef[] = []
+      const seenTokens = new Set<string>()
       let nextPageToken: string | undefined
 
       do {
-        const page = await request<{ issues: JiraIssueRef[]; nextPageToken?: string }>(
+        const page = await request<{ issues: JiraIssueRef[]; nextPageToken?: string; isLast?: boolean }>(
           'POST',
           '/rest/api/3/search/jql',
           { jql, fields: ISSUE_FIELDS, properties, maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) },
         )
 
+        if (!page || !Array.isArray(page.issues)
+          || page.issues.some(issue => !issue || typeof issue.key !== 'string' || !issue.key
+            || !issue.fields || typeof issue.fields !== 'object' || Array.isArray(issue.fields))
+          || (page.nextPageToken !== undefined && (typeof page.nextPageToken !== 'string' || !page.nextPageToken))
+          || (page.isLast === false && !page.nextPageToken)) {
+          throw new Error('Jira search returned an invalid or incomplete page. No partial result was returned.')
+        }
+        if (page.nextPageToken) {
+          if (seenTokens.has(page.nextPageToken)) {
+            throw new Error('Jira search repeated a pagination token. No partial result was returned.')
+          }
+          seenTokens.add(page.nextPageToken)
+        }
         issues.push(...page.issues)
         nextPageToken = page.nextPageToken
       } while (nextPageToken)
@@ -118,8 +137,8 @@ export function createJiraRestClient(connection: JiraConnection, fetchImpl: type
       return issues
     },
 
-    async getIssue(key, properties = []) {
-      const query = new URLSearchParams({ fields: ISSUE_FIELDS.join(',') })
+    async getIssue(key, properties = [], extraFields = []) {
+      const query = new URLSearchParams({ fields: [...ISSUE_FIELDS, ...extraFields].join(',') })
 
       if (properties.length) {
         query.set('properties', properties.join(','))
@@ -146,10 +165,21 @@ export function createJiraRestClient(connection: JiraConnection, fetchImpl: type
     },
 
     async editIssue(key, fields, labelsToAdd = []) {
-      await request('PUT', `/rest/api/2/issue/${encodeURIComponent(key)}?notifyUsers=false`, {
+      const body = {
         fields,
         ...(labelsToAdd.length ? { update: { labels: labelsToAdd.map((label) => ({ add: label })) } } : {}),
-      })
+      }
+      const path = `/rest/api/2/issue/${encodeURIComponent(key)}`
+
+      try {
+        await request('PUT', `${path}?notifyUsers=false`, body)
+      } catch (error) {
+        // Suppressing notifications needs project admin rights; other users get a normal (notifying) edit.
+        if (!(error instanceof JiraRequestError) || ![400, 403].includes(error.status) || !/notif/i.test(error.message)) {
+          throw error
+        }
+        await request('PUT', path, body)
+      }
     },
 
     async setProperty(key, propertyKey, value) {

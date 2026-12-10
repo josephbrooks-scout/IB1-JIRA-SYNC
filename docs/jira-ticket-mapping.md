@@ -1,6 +1,6 @@
 # IB1 to Jira Ticket Mapping
 
-This describes how the `Jira tickets` view and `npm run jira:plan` turn one IB1 XML into a Jira ticket plan. The browser planner is read-only. Jira writes through `npm run jira:sync` require a reviewed approval file.
+This describes how the `Jira tickets` view and `npm run jira:plan` turn one IB1 XML into a Jira ticket plan. Public browser previews are read-only. The personal local `npm run jira:local:write` workflow supports live comparison, checked review decisions and an explicit Apply confirmation; `npm run jira:sync` requires a reviewed approval file. OAuth and `jira:local:token` remain read-only.
 
 Code: [src/jira/ib1JiraPlan.ts](../src/jira/ib1JiraPlan.ts) (mapping) and [src/jira/exporters.ts](../src/jira/exporters.ts) (Jira markup, CSV, JSON).
 
@@ -46,6 +46,7 @@ Structure handling:
 
 - Nested `GROUP` elements are traversed. Group names appear in each block's source fields and ticket path; every block across every procedure group is planned.
 - `NAME_EN` is preferred over the German `NAME` for standard blocks.
+- `standardIBNB="true"` identifies a base/BBR block. The browser shows a blue **Base / BBR** badge and separate normal/BBR counts. Both block categories use `Commissioning Step` and retain their nested steps; BBR keeps the `standard-block` label. Report colors and block names are not used as substitutes for XML metadata.
 - Blocks inside `SWITCH/CASE` get the case name appended: `[coding (LHD)] write coding`.
 - `LOOP`s do not become tickets. Their inner steps do, with the loop name, poll interval and timeout in a `Runs inside` field.
 - `BRANCH`/`IF`/`ELSEIF`/`ELSE` content (for example the generic "Abort button actuated" path) is listed under `Conditional handling` on the surrounding steps instead of becoming tickets.
@@ -55,6 +56,19 @@ Structure handling:
 Step descriptions include the IB1 source context, the step description, the REST method, URI and pretty-printed request body, the UDS service, DID and parameters table, wait times, HMI parameters, test instructions, and the sync key.
 
 Labels: `ib1`, `ecu-<id>`, `ib1-step` or `ib1-block`, plus `standard-block`, `optional` and `hmi` where they apply, and any extra labels you enter.
+
+## Fields copied from the ECU
+
+The IB1 XML does not contain project data such as part numbers or teams. When a new block ticket is created, these Jira fields are copied from its ECU ticket (empty ECU fields are skipped): `Assignee`, `Scout Part No. (Target Part)`, `Main System and System Teams`, `Diagnostic Class`, `Interface Deviation`, `DRE`, `Diag DRE`, `Cop-Degree`, `Optioncode`, `Diag Address`, `Diagnostic Address`, `Purchasing Lead`, `DOIP Node`. The exception is `Assignee`: if the ECU is unassigned, the block is set to Unassigned rather than keeping Jira's project default assignee. Step sub-tasks are not changed. The list is `DEFAULT_INHERITED_ECU_FIELDS` in `src/jira/jiraSync.ts`.
+
+Fields are copied in a separate edit after creation, so a field missing from the Jira edit screen never blocks creating the ticket; the apply result reports what was copied or why it was not. Later IB1 updates change only summary, description and labels, so fields people fill in afterwards (for example `PR Number` or a reassignment) are never overwritten.
+
+To fill these fields on block tickets created before this behavior existed, preview and then apply (only empty block fields are filled; values people entered are kept). Add `--replace-assignee` to also reassign blocks whose assignee differs from the ECU's, for example blocks that got Jira's project default:
+
+```bash
+npm run jira:ecu-fields -- --ecu PRDFSI-78 --replace-assignee
+npm run jira:ecu-fields -- --ecu PRDFSI-78 --replace-assignee --apply
+```
 
 ## Sync key
 
@@ -74,7 +88,7 @@ The key is scoped by ECU because IB1 revision notes show UUIDs being copied betw
 | Only version or date changed | Presented for review; acceptance refreshes the hidden property without changing status |
 | Same content | Nothing written |
 | Step/block removed from the IB1 | Presented for review: accept to move to `Not Relevant` (or label `ib1-removed`), or keep the current ticket |
-| Hand-made ticket with the same name | **Held** as a possible duplicate. With `--adopt`: linked to the IB1 key and left as is (status and summary untouched) |
+| Hand-made ticket with the same name | **Held** as a possible duplicate. With `--adopt` (or the local linking checkbox): only an unambiguous name/type/parent match is offered for linking. Accept preserves current content and status; merge explicitly saves reviewed summary/description without changing status |
 | Ticket created from a different IB1 for the same ECU | Left untouched |
 | ECU ticket created by this tool (`--create-ecu`) | Description refreshed on each new version of the same IB1 document. Hand-made ECU tickets are never edited |
 | File older than the version already synced | Blocked, so an old file can never overwrite newer data |
@@ -82,6 +96,18 @@ The key is scoped by ECU because IB1 revision notes show UUIDs being copied betw
 The whole file is **blocked** (nothing is written) when: the ECU ticket is missing (unless `--create-ecu`) or ambiguous; the file is older than the version already synced; the plan has review warnings (missing/duplicate ids, no ECU-ID); hand-made tickets look like IB1 blocks/steps but do not match (try another `--granularity` with `--adopt`, or `--ignore-unmanaged`); a managed issue has the wrong Jira issue type or parent for the requested nesting; or more than `--max-updates` (default 25) tickets would be reopened. Existing flat tickets are not silently moved or converted; resolve migration blockers in Jira before syncing nested mode.
 
 All proposed changes require an individual review choice and check-off. Merged descriptions are saved as user-reviewed content; the next source comparison will surface the difference again. The approval file is bound to the exact Jira/source snapshot and all files in a batch are validated before any write. After applying, a summary comment is added to the ECU ticket. Status names can be changed with `JIRA_REOPEN_STATUS` and `JIRA_REMOVED_STATUS`.
+
+The local browser write workflow requires an existing ECU beneath PRDFSI-35
+and the default nested issue types. It builds the plan server-side and binds
+review decisions to the full source/planning and Jira-state snapshot, including
+existing descriptions, labels, status and sync properties. Before Apply it reads
+the hierarchy and Jira state again; stale, expired, unchecked and reused reviews
+are rejected before writes. A review is consumed before the first write, so
+partial failures require fresh comparison. No transaction or rollback is
+promised. Potentially successful failed writes are not automatically retried
+after server errors, to avoid creating duplicates. HTML ticket creation remains
+disabled pending validation of an authorized report; HTML document comparison
+is still available.
 
 ```bash
 npm run jira:sync -- path/to/IB1.xml --parent PRDFSI-150 --report review.json

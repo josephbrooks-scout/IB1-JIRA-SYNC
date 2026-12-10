@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import type { ChangeEvent } from 'react'
+import type { SyncResult } from './jiraSync.ts'
 import { TicketWorkflow } from './TicketWorkflow.tsx'
+import { parseReviewReport } from './review.ts'
 import type {
   ReviewAction,
   ReviewApprovalFile,
@@ -8,47 +10,6 @@ import type {
   ReviewedAction,
   SyncReviewReport,
 } from './review.ts'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
-}
-
-function parseReviewReport(json: string): SyncReviewReport {
-  const value: unknown = JSON.parse(json)
-
-  if (!isRecord(value) || value.schemaVersion !== 1 || !Array.isArray(value.files)) {
-    throw new Error('Unsupported review report. Generate a fresh report with npm run jira:sync -- --report.')
-  }
-
-  for (const file of value.files) {
-    if (
-      !isRecord(file) ||
-      typeof file.reviewId !== 'string' ||
-      typeof file.file !== 'string' ||
-      typeof file.ibName !== 'string' ||
-      typeof file.version !== 'string' ||
-      typeof file.ecuId !== 'string' ||
-      !Array.isArray(file.actions) ||
-      !Array.isArray(file.blockers) ||
-      !Array.isArray(file.notes)
-    ) {
-      throw new Error('The review report is missing required file information.')
-    }
-
-    for (const action of file.actions) {
-      if (
-        !isRecord(action) ||
-        typeof action.id !== 'string' ||
-        typeof action.type !== 'string' ||
-        typeof action.summary !== 'string'
-      ) {
-        throw new Error('The review report contains an invalid action.')
-      }
-    }
-  }
-
-  return value as unknown as SyncReviewReport
-}
 
 function downloadApprovalFile(approval: ReviewApprovalFile) {
   const blob = new Blob([JSON.stringify(approval, null, 2)], { type: 'application/json' })
@@ -87,29 +48,44 @@ function changeCategory(action: ReviewAction): Exclude<ChangeFilter, 'all'> {
   return 'changed'
 }
 
-function choicesFor(action: ReviewAction): Array<{ value: ReviewChoice; label: string }> {
+function choicesFor(action: ReviewAction): Array<{ value: ReviewChoice; label: string; description: string }> {
+  const keep = {
+    value: 'keep' as const,
+    label: action.type === 'create' || action.type === 'create-ecu' ? 'Skip new ticket' : 'Keep original data',
+    description: action.type === 'create' || action.type === 'create-ecu'
+      ? 'Do not create this proposed ticket.'
+      : 'Leave the existing Jira ticket unchanged.',
+  }
   if (action.held && action.type !== 'remove') {
-    return [{ value: 'keep', label: 'Keep current ticket' }]
+    return [keep]
   }
 
   if (action.type === 'remove') {
     return [
-      { value: 'accept', label: 'Mark as Not Relevant' },
-      { value: 'keep', label: 'Keep current ticket' },
+      { value: 'accept', label: 'Mark as Not Relevant', description: 'Propose a status change, not deletion.' },
+      keep,
+    ]
+  }
+
+  if (action.type === 'adopt') {
+    return [
+      { value: 'accept', label: 'Link existing ticket', description: 'Preserve its summary, description and status; track its IB1 identity for future comparisons.' },
+      keep,
+      { value: 'merge', label: 'Link, merge and edit', description: 'Link this ticket and explicitly save your merged summary and description.' },
     ]
   }
 
   if (action.type === 'update' || action.type === 'update-ecu' || action.type === 'create' || action.type === 'create-ecu') {
     return [
-      { value: 'accept', label: 'Accept incoming change' },
-      { value: 'keep', label: 'Keep current ticket' },
-      { value: 'merge', label: 'Merge and edit' },
+      { value: 'accept', label: 'Use incoming data', description: 'Use the summary and description proposed from IB1.' },
+      keep,
+      { value: 'merge', label: 'Merge and edit', description: 'Write the final summary and description yourself.' },
     ]
   }
 
   return [
-    { value: 'accept', label: 'Accept this change' },
-    { value: 'keep', label: 'Keep current ticket' },
+    { value: 'accept', label: 'Accept this change', description: 'Use the proposed sync action.' },
+    keep,
   ]
 }
 
@@ -117,9 +93,55 @@ function reviewed(decision: ReviewedAction | undefined) {
   return Boolean(decision?.checked && decision.choice && (decision.choice !== 'merge' || (decision.summary?.trim() && decision.description?.trim())))
 }
 
-function dependencyErrors(file: SyncReviewReport['files'][number], decisions: Record<string, ReviewedAction> | undefined) {
+function actionDescription(action: ReviewAction) {
+  if (action.reason) return action.reason
+  switch (action.type) {
+    case 'create':
+      return action.parentIbKey ? 'New step sub-task proposed from the IB1 document' : 'New ticket proposed from the IB1 document'
+    case 'create-ecu':
+      return 'New ECU ticket proposed from the IB1 document'
+    case 'refresh':
+      return 'Content is unchanged; only the IB1 version changed'
+    case 'update-ecu':
+      return 'ECU description changed in the IB1 document'
+    default:
+      return ''
+  }
+}
+
+function plural(count: number, noun: string) {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`
+}
+
+function applySummary(file: SyncReviewReport['files'][number], decisions: Record<string, ReviewedAction> | undefined) {
+  const counts = { create: 0, update: 0, link: 0, remove: 0, keep: 0 }
+  for (const action of file.actions) {
+    if (action.type === 'unchanged') continue
+    const choice = decisions?.[action.id]?.choice
+    if (choice === 'keep') counts.keep += 1
+    else if (action.type === 'create' || action.type === 'create-ecu') counts.create += 1
+    else if (action.type === 'remove') counts.remove += 1
+    else if (action.type === 'adopt') counts.link += 1
+    else counts.update += 1
+  }
+  return [
+    counts.create && `${plural(counts.create, 'ticket')} to create`,
+    counts.update && `${plural(counts.update, 'ticket')} to update`,
+    counts.link && `${plural(counts.link, 'existing ticket')} to link`,
+    counts.remove && `${plural(counts.remove, 'ticket')} to mark Not Relevant`,
+    counts.keep && `${counts.keep} kept or skipped (no change)`,
+  ].filter(Boolean).join(' · ')
+}
+
+// Display only: hints for steps that are already checked off, so an untouched review does not open with errors.
+function dependencyErrors(
+  file: SyncReviewReport['files'][number],
+  decisions: Record<string, ReviewedAction> | undefined,
+  onlyReviewed = false,
+) {
   return file.actions.flatMap((action) => {
     if (!action.parentIbKey || decisions?.[action.id]?.choice === 'keep') return []
+    if (onlyReviewed && !reviewed(decisions?.[action.id])) return []
 
     const parent = file.actions.find((candidate) => candidate.ibKey === action.parentIbKey)
     if (!parent || parent.type !== 'create') return []
@@ -131,8 +153,19 @@ function dependencyErrors(file: SyncReviewReport['files'][number], decisions: Re
   })
 }
 
-export function ReviewPage({ hidden }: { hidden?: boolean }) {
-  const [report, setReport] = useState<SyncReviewReport | null>(null)
+export function ReviewPage({ hidden, liveReport, onApply, onCompareAgain }: {
+  hidden?: boolean
+  liveReport?: SyncReviewReport
+  onApply?: (approval: ReviewApprovalFile['files'][number]) => Promise<SyncResult>
+  onCompareAgain?: () => void
+}) {
+  const [uploadedReport, setReport] = useState<SyncReviewReport | null>(null)
+  const report = liveReport ?? uploadedReport
+  const live = Boolean(liveReport)
+  const writable = Boolean(live && onApply)
+  const [confirmed, setConfirmed] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [result, setResult] = useState<SyncResult | null>(null)
   const [fileIndex, setFileIndex] = useState(0)
   const [actionId, setActionId] = useState('')
   const [decisions, setDecisions] = useState<Record<string, Record<string, ReviewedAction>>>({})
@@ -156,9 +189,23 @@ export function ReviewPage({ hidden }: { hidden?: boolean }) {
   ) ?? 0
   const hasBlockers = Boolean(report?.files.some((file) => file.blockers.length))
   const dependencies = report?.files.flatMap((file) => dependencyErrors(file, decisions[file.reviewId])) ?? []
-  const currentDependencies = currentFile ? dependencyErrors(currentFile, decisions[currentFile.reviewId]) : []
+  const currentDependencies = currentFile ? dependencyErrors(currentFile, decisions[currentFile.reviewId], true) : []
   const canExport = Boolean(report && checkedActions === totalActions && !hasBlockers && !dependencies.length)
   const currentDecision = currentFile && selectedAction ? decisions[currentFile.reviewId]?.[selectedAction.id] : undefined
+  const nextUnreviewed = changeActions.find(action => action.id !== selectedAction?.id && !reviewed(decisions[currentFile!.reviewId]?.[action.id]))
+  const mergeIncomplete = currentDecision?.choice === 'merge'
+    && (!currentDecision.summary?.trim() || !currentDecision.description?.trim())
+  const reviewComplete = Boolean(report && checkedActions === totalActions && !hasBlockers && !dependencies.length)
+  const remainingActions = totalActions - checkedActions
+  const applyHint = hasBlockers
+    ? 'Apply is unavailable until the blockers listed below are resolved in the source document or Jira.'
+    : remainingActions
+      ? `Check off ${plural(remainingActions, 'more decision')} to enable Apply (${checkedActions} of ${totalActions} done).`
+      : dependencies.length
+        ? 'Some steps belong to new blocks you chose to skip. Accept those blocks or skip their steps too.'
+        : totalActions === 0
+          ? 'Jira already matches this document. There is nothing to apply.'
+          : ''
 
   async function loadFile(file: File | undefined) {
     if (!file) return
@@ -179,7 +226,8 @@ export function ReviewPage({ hidden }: { hidden?: boolean }) {
   }
 
   function updateDecision(action: ReviewAction, update: Partial<ReviewedAction>) {
-    if (!currentFile) return
+    if (!currentFile || submitting || result) return
+    setConfirmed(false)
 
     setDecisions((current) => {
       const fileDecisions = current[currentFile.reviewId] ?? {}
@@ -208,16 +256,35 @@ export function ReviewPage({ hidden }: { hidden?: boolean }) {
     })
   }
 
+  async function applyDecisions() {
+    if (!onApply || !currentFile || !reviewComplete || !confirmed || submitting || result) return
+    setSubmitting(true)
+    setError('')
+    try {
+      setResult(await onApply({ reviewId: currentFile.reviewId, actions: decisions[currentFile.reviewId] ?? {} }))
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to apply Jira changes. Compare Jira again before retrying.')
+      setConfirmed(false)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   return (
     <section className="review-page" hidden={hidden} aria-label="Review Jira changes">
-      <TicketWorkflow stage="review" />
+      <fieldset className="review-controls" disabled={submitting || Boolean(result)}>
+      {!live && <TicketWorkflow stage="review" />}
       <header className="review-intro">
         <div>
-          <p className="eyebrow">Your decision, every change</p>
-          <h2>Review before anything changes</h2>
-          <p>Load a Jira dry-run report. For every proposed change, accept it, keep the current ticket, or edit a merge. Confirm each decision before downloading approvals.</p>
+          <p className="eyebrow">{live ? `Live Jira / ${writable ? 'review and apply' : 'draft review'}` : 'Your decision, every change'}</p>
+          <h2>{live ? 'Review live Jira changes' : 'Review before anything changes'}</h2>
+          <p>{writable
+            ? 'Choose which tickets to create, keep, or merge. Check off every decision, then explicitly confirm Apply. Jira is re-read before writing.'
+            : live
+            ? 'Compare the data, choose what to keep, and check off each decision. These are local draft decisions only; nothing is sent to Jira.'
+            : 'Load a Jira dry-run report. For every proposed change, accept it, keep the current ticket, or edit a merge. Confirm each decision before downloading approvals.'}</p>
         </div>
-        <label className="review-upload">
+        {!live && <label className="review-upload">
           <span>{fileName || 'Load review report'}</span>
           <input
             type="file"
@@ -227,7 +294,7 @@ export function ReviewPage({ hidden }: { hidden?: boolean }) {
               event.target.value = ''
             }}
           />
-        </label>
+        </label>}
       </header>
 
       {error ? <p className="review-error" role="alert">{error}</p> : null}
@@ -256,14 +323,50 @@ export function ReviewPage({ hidden }: { hidden?: boolean }) {
             </label>
             <div><span>Checked off</span><strong>{checkedActions} / {totalActions}</strong></div>
             <progress aria-label="Review completion" value={checkedActions} max={Math.max(totalActions, 1)} />
+            {live && (
+              <>
+                <div><span>Proposed changes</span><strong>{totalActions}</strong></div>
+                <div><span>Unchanged</span><strong>{currentFile?.actions.filter(action => action.type === 'unchanged').length ?? 0}</strong></div>
+                <div><span>Fetched</span><time dateTime={report.generatedAt}>{new Date(report.generatedAt).toLocaleString()}</time></div>
+              </>
+            )}
             <div><span>ECU in Jira</span><strong>{currentFile?.ecuKey ?? 'No match'}</strong></div>
             <details className="review-summary__id"><summary>Snapshot details</summary><code>{currentFile?.reviewId}</code></details>
-            <button type="button" className="export-button" disabled={!canExport} onClick={exportApprovals}>Export approvals</button>
+            {!live && <button type="button" className="export-button" disabled={!canExport} onClick={exportApprovals}>Export approvals</button>}
           </section>
+
+          {writable ? (
+            <section className={`review-apply ${reviewComplete && totalActions ? 'is-ready' : ''}`} aria-label="Apply reviewed changes">
+              <div className="review-apply__heading">
+                <p className="eyebrow">Final step</p>
+                <h3>Apply to Jira</h3>
+                <p>Destination: <strong>PRDFSI-35 → {currentFile?.ecuKey} → Commissioning Step blocks → Workaround steps</strong></p>
+              </div>
+              {reviewComplete && totalActions > 0 && currentFile
+                ? <p className="review-apply__summary"><strong>Ready:</strong> {applySummary(currentFile, decisions[currentFile.reviewId])}</p>
+                : applyHint && <p className="review-apply__hint">{applyHint}</p>}
+              <label className="review-apply__confirm">
+                <input type="checkbox" checked={confirmed} disabled={!reviewComplete || totalActions === 0}
+                  onChange={event => setConfirmed(event.target.checked)} />
+                <span>I confirm this is the correct ECU and authorize only my checked decisions to be applied to Jira.</span>
+              </label>
+              <button type="button" className="export-button primary-button review-apply__button"
+                disabled={!reviewComplete || !confirmed || totalActions === 0}
+                onClick={() => void applyDecisions()}>
+                {submitting ? 'Applying — do not close this page…' : 'Apply reviewed changes to Jira'}
+              </button>
+              <p className="review-apply__note">Keep/skip decisions write nothing. Removals mark tickets Not Relevant; nothing is deleted. Reviews expire after one hour.</p>
+            </section>
+          ) : live && <p className="review-draft-notice" role="status">
+            <strong>{reviewComplete ? 'Draft review complete.' : 'Draft review only — Jira writes are disabled.'}</strong>{' '}
+            {reviewComplete ? 'All decisions are checked off; nothing has been applied. ' : ''}
+            Decisions and edits stay in this page session. Refreshing the comparison, changing the XML or settings,
+            disconnecting, or reloading the page clears them. There is no Apply or approval export for live reviews.
+          </p>}
 
           {hasBlockers ? (
             <div className="review-blockers" role="alert">
-              <strong>Blocked review — no approval file can be exported</strong>
+              <strong>{live ? 'Sync safety blockers — Apply is unavailable until these are resolved' : 'Blocked review — no approval file can be exported'}</strong>
               {report.files.filter((file) => file.blockers.length).map((file) => (
                 <div key={file.reviewId}>
                   <span>{file.ibName}:</span>
@@ -315,8 +418,10 @@ export function ReviewPage({ hidden }: { hidden?: boolean }) {
                   >
                     <span className={`review-kind review-kind--${action.type}`}>{actionLabel(action)}</span>
                     <strong>{action.summary}</strong>
-                    <span>{action.issueKey ?? action.ibKey ?? action.type}</span>
-                    <span>{reviewed(decision) ? `Checked · ${decision?.choice}` : 'Needs review'}</span>
+                    <span className="review-list__key">{action.issueKey ?? action.ibKey ?? action.type}</span>
+                    <span className={`review-list__state ${reviewed(decision) ? 'is-done' : ''}`}>{reviewed(decision)
+                      ? `✓ Checked${live && !writable ? ' (draft)' : ''} · ${choicesFor(action).find(choice => choice.value === decision?.choice)?.label}`
+                      : 'Needs your decision'}</span>
                   </button>
                 )
               })}
@@ -329,7 +434,7 @@ export function ReviewPage({ hidden }: { hidden?: boolean }) {
                   <div>
                     <span className={`review-kind review-kind--${selectedAction.type}`}>{actionLabel(selectedAction)}</span>
                     <h3>{selectedAction.summary}</h3>
-                    <p>{selectedAction.reason || selectedAction.held || selectedAction.type}</p>
+                    <p>{actionDescription(selectedAction)}</p>
                   </div>
                   {selectedAction.issueKey ? (
                     <a href={`https://scoutmotors.atlassian.net/browse/${selectedAction.issueKey}`} target="_blank" rel="noreferrer">
@@ -338,11 +443,81 @@ export function ReviewPage({ hidden }: { hidden?: boolean }) {
                   ) : null}
                 </header>
 
-                {selectedAction.held ? <p className="review-held">Held by sync safety: {selectedAction.held}</p> : null}
+                {selectedAction.held ? (selectedAction.type === 'remove'
+                  ? <p className="review-info">This ticket is no longer in the IB1 document. Choose <strong>Mark as Not Relevant</strong> or keep it unchanged. Tickets are never deleted.</p>
+                  : <p className="review-held">Held by sync safety: {selectedAction.held}</p>) : null}
+
+                <section className="review-decision-panel" aria-label="Choose and confirm your decision">
+                    <fieldset className="review-choices">
+                      <legend>1. Choose what to keep{live && !writable ? ' (draft)' : ''}</legend>
+                      {choicesFor(selectedAction).map((choice) => (
+                        <label key={choice.value}>
+                          <input
+                            type="radio"
+                            name={`decision-${selectedAction.id}`}
+                            value={choice.value}
+                            checked={currentDecision?.choice === choice.value}
+                            onChange={() =>
+                              updateDecision(selectedAction, {
+                                choice: choice.value,
+                                checked: false,
+                                ...(choice.value === 'merge'
+                                  ? {
+                                      summary: selectedAction.proposed?.summary ?? '',
+                                      description: selectedAction.proposed?.description ?? '',
+                                    }
+                                  : {}),
+                              })
+                            }
+                          />
+                          <span><strong>{choice.label}</strong><small>{choice.description}</small></span>
+                        </label>
+                      ))}
+                    </fieldset>
+
+                    {currentDecision?.choice === 'merge' ? (
+                      <div className="review-merge">
+                        <label>
+                          Merged summary
+                          <input
+                            value={currentDecision.summary ?? selectedAction.proposed?.summary ?? ''}
+                            onChange={(event) => updateDecision(selectedAction, { summary: event.target.value, checked: false })}
+                          />
+                        </label>
+                        <label>
+                          Merged Jira description (wiki markup)
+                          <textarea
+                            rows={14}
+                            value={currentDecision.description ?? selectedAction.proposed?.description ?? ''}
+                            onChange={(event) => updateDecision(selectedAction, { description: event.target.value, checked: false })}
+                          />
+                        </label>
+                      </div>
+                    ) : null}
+
+                    {mergeIncomplete && <p className="review-merge-hint">Enter both a summary and a description before checking off a merge.</p>}
+                    <div className="review-decision-footer">
+                    <label className="review-checkoff">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(currentDecision?.checked && (currentDecision.choice !== 'merge' || (currentDecision.summary?.trim() && currentDecision.description?.trim())))}
+                        disabled={!currentDecision?.choice || Boolean(mergeIncomplete)}
+                        onChange={(event) => updateDecision(selectedAction, { checked: event.target.checked })}
+                      />
+                      I reviewed this change and confirm my decision
+                    </label>
+                    <button type="button" className="export-button" disabled={!nextUnreviewed} onClick={() => {
+                      if (nextUnreviewed) {
+                        setChangeFilter('all')
+                        setActionId(nextUnreviewed.id)
+                      }
+                    }}>Next unreviewed</button>
+                    </div>
+                </section>
 
                 <div className="review-content-pair">
                   <section>
-                    <h4>Current Jira</h4>
+                    <h4>Original data · Current Jira</h4>
                     {selectedAction.current ? (
                       <>
                         <strong>{selectedAction.current.summary}</strong>
@@ -352,7 +527,7 @@ export function ReviewPage({ hidden }: { hidden?: boolean }) {
                     ) : <p>No existing ticket.</p>}
                   </section>
                   <section>
-                    <h4>Proposed from IB1</h4>
+                    <h4>Incoming data · Proposed from IB1</h4>
                     {selectedAction.proposed ? (
                       <>
                         <strong>{selectedAction.proposed.summary}</strong>
@@ -366,69 +541,37 @@ export function ReviewPage({ hidden }: { hidden?: boolean }) {
                     ) : <p>The block or step is no longer in the incoming IB1.</p>}
                   </section>
                 </div>
-
-                <fieldset className="review-choices">
-                  <legend>Decision</legend>
-                  {choicesFor(selectedAction).map((choice) => (
-                    <label key={choice.value}>
-                      <input
-                        type="radio"
-                        name={`decision-${selectedAction.id}`}
-                        value={choice.value}
-                        checked={currentDecision?.choice === choice.value}
-                        onChange={() =>
-                          updateDecision(selectedAction, {
-                            choice: choice.value,
-                            checked: false,
-                            ...(choice.value === 'merge'
-                              ? {
-                                  summary: selectedAction.proposed?.summary ?? '',
-                                  description: selectedAction.proposed?.description ?? '',
-                                }
-                              : {}),
-                          })
-                        }
-                      />
-                      {choice.label}
-                    </label>
-                  ))}
-                </fieldset>
-
-                {currentDecision?.choice === 'merge' ? (
-                  <div className="review-merge">
-                    <label>
-                      Merged summary
-                      <input
-                        value={currentDecision.summary ?? selectedAction.proposed?.summary ?? ''}
-                        onChange={(event) => updateDecision(selectedAction, { summary: event.target.value, checked: false })}
-                      />
-                    </label>
-                    <label>
-                      Merged Jira description (wiki markup)
-                      <textarea
-                        rows={14}
-                        value={currentDecision.description ?? selectedAction.proposed?.description ?? ''}
-                        onChange={(event) => updateDecision(selectedAction, { description: event.target.value, checked: false })}
-                      />
-                    </label>
-                  </div>
-                ) : null}
-
-                <label className="review-checkoff">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(currentDecision?.checked && (currentDecision.choice !== 'merge' || (currentDecision.summary?.trim() && currentDecision.description?.trim())))}
-                    disabled={!currentDecision?.choice}
-                    onChange={(event) => updateDecision(selectedAction, { checked: event.target.checked })}
-                  />
-                  I reviewed this change and confirm my decision
-                </label>
               </article>
             ) : null}
           </div>
 
-          <p className="review-safety-note">The report is tied to the Jira snapshot used to create it. The CLI rechecks that snapshot before writing and refuses stale approvals. This report does not yet compare Git branches.</p>
+          <p className="review-safety-note">{writable
+            ? 'Only accessible tickets are compared. Apply revalidates the document, Jira content and hierarchy. Any stale review is rejected before writes. Jira writes are not transactional; after a partial failure, compare again rather than replaying this review.'
+            : live
+            ? 'Only tickets visible to your Jira account can be compared. Draft decisions do not override sync safety blockers or held actions, and do not authorize any Jira writes. Generate a fresh CLI report to use the separate approval/apply workflow.'
+            : 'The report is tied to the Jira snapshot used to create it. The CLI rechecks that snapshot before writing and refuses stale approvals.'}</p>
         </>
+      )}
+      </fieldset>
+      {result && (
+        <section className={`review-result review-result--${result.status === 'applied' ? 'success' : 'warning'}`} role={result.status === 'applied' ? 'status' : 'alert'}>
+          <h3>{result.status === 'applied' ? 'Reviewed changes applied' : 'Apply incomplete — compare Jira again'}</h3>
+          <p>{plural(result.outcomes.filter(outcome => outcome.ok).length, 'successful action')} · {result.errors} failed · {result.held} held. Kept or skipped tickets were not changed.</p>
+          <ul className="review-result__list">{result.outcomes.map((outcome, index) => (
+            <li key={index} className={outcome.ok ? 'is-ok' : 'is-failed'}>
+              <span aria-hidden="true">{outcome.ok ? '✓' : '✗'}</span>
+              <span>
+                {outcome.ok ? 'Applied' : 'Failed'}: {outcome.summary}{' '}
+                {outcome.issueKey && <a href={`https://scoutmotors.atlassian.net/browse/${outcome.issueKey}`} target="_blank" rel="noreferrer">{outcome.issueKey}</a>}
+                {outcome.error && ` — ${outcome.error}`}{outcome.detail && ` — ${outcome.detail}`}
+              </span>
+            </li>
+          ))}</ul>
+          <div className="review-result__next">
+            {onCompareAgain && <button type="button" className="export-button primary-button" onClick={onCompareAgain}>Compare Jira again</button>}
+            <p>Compare again to verify the current Jira state. This review cannot be applied again.</p>
+          </div>
+        </section>
       )}
     </section>
   )

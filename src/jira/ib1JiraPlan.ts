@@ -100,6 +100,10 @@ const STEP_TAGS = new Set(['STEP', 'HMI-STEP'])
 const CONDITIONAL_TAGS = new Set(['BRANCH', 'IF', 'ELSEIF', 'ELSE'])
 const MAX_SUMMARY_LENGTH = 255
 
+export function ecuIdFromSummary(summary: string): string {
+  return /^(?:IB1[_ -])?(?:0x)?([0-9a-f]{4})(?=[_\s:.-]|$)/i.exec(summary)?.[1].toUpperCase() ?? ''
+}
+
 type PlanContext = {
   procedure: string
   groups: string[]
@@ -145,6 +149,9 @@ export function buildJiraTicketPlan(
     version: attr(root, 'version'),
     releaseDate: textOf(root, 'RELEASE-DATE'),
     documentId: attr(root, 'id'),
+  }
+  if (!textOf(root, 'NAME')) {
+    flag({ warnings, reviewReasons }, 'The IB1 document has no NAME. A file name is not a stable document identity.')
   }
   const ecu = buildEcu(root, source, options, { warnings, reviewReasons })
   const state: BuildState = {

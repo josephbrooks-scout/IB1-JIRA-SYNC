@@ -12,10 +12,12 @@ import {
 import { ticketWikiDescription, toJiraCsv, toJiraWikiMarkup, toPlanJson } from './exporters.ts'
 import { TicketWorkflow } from './TicketWorkflow.tsx'
 import { OfflineSnapshot } from './OfflineComparison.tsx'
+import { LocalJiraConnection } from './LocalJiraConnection.tsx'
 
 type LoadedXml = {
   fileName: string
   document: XmlNode
+  text: string
 }
 
 type DescriptionView = 'preview' | 'wiki'
@@ -30,7 +32,7 @@ async function readIb1Xml(file: File): Promise<LoadedXml> {
   const text = await file.text()
 
   if (/^\s*(<!doctype html|<html)/i.test(text) || /\.html?$/i.test(file.name)) {
-    throw new Error('HTML exports have no stable IB1 ids. Load the IB1 .xml file to plan Jira tickets.')
+    throw new Error('HTML reports can be viewed on Compare IB1 versions. Jira ticket creation currently requires the IB1 source XML with validated stable IDs.')
   }
 
   const xmlDocument = new DOMParser().parseFromString(text, 'application/xml')
@@ -43,7 +45,11 @@ async function readIb1Xml(file: File): Promise<LoadedXml> {
     throw new Error('This XML has no IB-1 root element.')
   }
 
-  return { fileName: file.name, document: xmlDocument as unknown as XmlNode }
+  if (/<!DOCTYPE|<!ENTITY/i.test(text)) {
+    throw new Error('IB1 XML with DTD or entity declarations is not supported.')
+  }
+
+  return { fileName: file.name, document: xmlDocument, text }
 }
 
 function downloadText(fileName: string, content: string, type: string) {
@@ -67,7 +73,10 @@ function exportBaseName(plan: JiraTicketPlan) {
 export function JiraPreview({ hidden }: { hidden?: boolean }) {
   const setupRef = useRef<HTMLElement>(null)
   const previewRef = useRef<HTMLElement>(null)
+  const liveRef = useRef<HTMLDivElement>(null)
+  const localJira = window.location.origin === 'http://localhost:5184'
   const [loaded, setLoaded] = useState<LoadedXml | null>(null)
+  const [applying, setApplying] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [dragging, setDragging] = useState(false)
   const [options, setOptions] = useState<JiraPlanOptions>(DEFAULT_JIRA_PLAN_OPTIONS)
@@ -103,6 +112,7 @@ export function JiraPreview({ hidden }: { hidden?: boolean }) {
   const selectedTicket = visibleTickets.find((ticket) => ticket.ibKey === selectedKey) ?? visibleTickets[0]
 
   async function handleFile(fileList: FileList | null) {
+    if (applying) return
     const file = fileList?.[0]
 
     if (!file) {
@@ -120,6 +130,7 @@ export function JiraPreview({ hidden }: { hidden?: boolean }) {
   }
 
   function updateOption<Key extends keyof JiraPlanOptions>(key: Key, value: JiraPlanOptions[Key]) {
+    if (applying) return
     setOptions((current) => ({ ...current, [key]: value }))
   }
 
@@ -140,6 +151,7 @@ export function JiraPreview({ hidden }: { hidden?: boolean }) {
         stage={plan ? 'preview' : 'load'}
         onLoad={() => setupRef.current?.scrollIntoView({ block: 'start' })}
         onPreview={() => previewRef.current?.scrollIntoView({ block: 'start' })}
+        onReview={localJira ? () => liveRef.current?.scrollIntoView({ block: 'start' }) : undefined}
       />
       <OfflineSnapshot plan={plan} />
       <section ref={setupRef} className="jira-setup" aria-label="IB1 file and Jira settings">
@@ -164,11 +176,13 @@ export function JiraPreview({ hidden }: { hidden?: boolean }) {
               ? `${plan.source.fileName} | v${plan.source.version} | released ${plan.source.releaseDate}`
               : 'Drop an XML file here, or click to browse.'}
           </span>
+          {plan && <span>ECU {plan.ecu.ecuId} | document ID: {plan.source.documentId || 'not supplied'}</span>}
           {loadError || planResult?.error ? (
             <span className="file-slot__error">{loadError || planResult?.error}</span>
           ) : null}
           <input
             type="file"
+            disabled={applying}
             accept=".xml,text/xml,application/xml"
             onChange={(event: ChangeEvent<HTMLInputElement>) => {
               void handleFile(event.target.files)
@@ -178,6 +192,7 @@ export function JiraPreview({ hidden }: { hidden?: boolean }) {
         </label>
 
         <form className="jira-settings" onSubmit={(event) => event.preventDefault()}>
+          <fieldset className="review-controls" disabled={applying}>
           <div className="jira-destination">
             <p className="eyebrow">Jira destination</p>
             <label>
@@ -188,7 +203,9 @@ export function JiraPreview({ hidden }: { hidden?: boolean }) {
                 onChange={(event) => updateOption('ecuIssueKey', event.target.value.trim().toUpperCase())}
               />
             </label>
-            <p>Leave blank to preview a new ECU. Nothing is sent to Jira from this page.</p>
+            <p>{localJira
+              ? 'Filled in automatically when you choose an ECU in Live Jira below. Previewing never changes Jira.'
+              : 'Leave blank to preview a new ECU. Nothing is sent to Jira from this page.'}</p>
           </div>
           <details className="advanced-settings">
             <summary>Advanced settings</summary>
@@ -248,22 +265,40 @@ export function JiraPreview({ hidden }: { hidden?: boolean }) {
               </div>
             </div>
           </details>
+          </fieldset>
         </form>
       </section>
+
+      {localJira && <div ref={liveRef}>
+        <LocalJiraConnection
+          plan={plan}
+          xml={loaded?.text ?? ''}
+          onSelectEcu={(key) => updateOption('ecuIssueKey', key)}
+          onApplying={setApplying}
+        />
+      </div>}
 
       {plan ? (
         <>
           <section ref={previewRef} className="summary-strip jira-summary" aria-label="Ticket plan summary">
             <EcuCard plan={plan} />
             <div className="summary-metrics">
-              <JiraMetric label="Blocks" value={plan.stats.blocks} />
+              <JiraMetric label="Normal blocks" value={plan.stats.blocks - plan.stats.standardBlocks} />
+              <JiraMetric label="Base / BBR blocks" value={plan.stats.standardBlocks} />
               <JiraMetric label="Steps" value={plan.stats.steps} />
               <JiraMetric label="Tickets" value={plan.stats.tickets} tone="added" />
               <JiraMetric label="Warnings" value={plan.warnings.length} tone={plan.warnings.length ? 'changed' : undefined} />
             </div>
             <div className="spec-pair spec-pair--right jira-actions">
               <span>Preview ready</span>
-              <a className="primary-link" href="#/review">Review Jira changes <span aria-hidden="true">→</span></a>
+              {localJira ? (
+                <>
+                  <button type="button" className="export-button" onClick={() => liveRef.current?.scrollIntoView({ block: 'start' })}>Compare with live Jira</button>
+                  <a href="#/review">Review a CLI report instead</a>
+                </>
+              ) : (
+                <a className="primary-link" href="#/review">Review Jira changes <span aria-hidden="true">→</span></a>
+              )}
               <details className="plan-exports">
                 <summary>Download ticket plan</summary>
                 <div>
@@ -398,7 +433,9 @@ function TicketList({ tickets, selectedKey, onSelect }: TicketListProps) {
             >
               <span className="diff-entry__meta">
                 <span>{KIND_LABELS[ticket.kind]}</span>
-                {ticket.labels.includes('standard-block') ? <span>Standard</span> : null}
+                {ticket.labels.includes('standard-block')
+                  ? <span className="bbr-badge">Base / BBR</span>
+                  : ticket.kind === 'block' ? <span>Normal block</span> : null}
                 {ticket.fields['Runs inside'] ? <span>Loop</span> : null}
               </span>
               <strong>{ticket.summary}</strong>

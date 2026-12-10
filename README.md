@@ -1,6 +1,11 @@
 # IB1 Jira Tickets
 
-Turns IB1 commissioning specifications (raw XML) into Jira tickets: an `Electronic Control Unit` ticket per ECU, a child ticket per block, and nested sub-task tickets for each step. The home page previews the tickets for an IB1 file, and `npm run jira:sync` writes them to Jira and keeps them up to date when new IB1 versions arrive.
+Turns IB1 commissioning specifications (raw XML) into Jira tickets: an `Electronic Control Unit` ticket per ECU, a child ticket per block, and nested sub-task tickets for each step. The home page previews the tickets for an IB1 file, and the local Jira app (or `npm run jira:sync`) writes them to Jira and keeps them up to date when new IB1 versions arrive.
+
+**New to the tool?** Start with the [user guide](docs/user-guide.md): one-time setup, the step-by-step
+workflow with screenshots, troubleshooting, and a 10-minute demo script for your team. A five-page
+team handout with the same steps is available as [PDF](docs/IB1-Jira-Tickets-Team-Instructions.pdf)
+and editable [Word](docs/IB1-Jira-Tickets-Team-Instructions.docx) files.
 
 A secondary page, `Compare IB1 versions` (`#/compare`), compares two IB1 specification versions side by side, with added, removed, and changed records highlighted in place. It reads generated HTML reports as well as XML.
 
@@ -8,7 +13,73 @@ A secondary page, `Compare IB1 versions` (`#/compare`), compares two IB1 specifi
 
 Factory software integration: get IB1 commissioning content into Jira (project `PRDFSI`) without retyping it, and keep the tickets current when a new IB1 version arrives. Tickets follow the hierarchy: Vehicle/Traveller → `Electronic Control Unit` → `Commissioning Step` block → `Workaround` step sub-task.
 
-The web page reads files locally in the browser; they are not uploaded to a server. Only `npm run jira:sync` talks to Jira, using your own API token.
+The public web page reads files locally in the browser; they are not uploaded to a server.
+The optional local OAuth app can send the selected XML to its loopback backend for live Jira comparison.
+Jira writes use your own API token and reviewed approvals: either the integrated
+local browser workflow below or `npm run jira:sync`.
+
+## PH Team: Load, Compare, Review, Apply
+
+No OAuth approval is needed for this personal local workflow. Each PH user uses
+their **own** Jira account and permissions; never share an account-backed server
+or credentials. One-time setup on each computer:
+
+```bash
+git clone https://github.com/josephbrooks-scout/IB1-JIRA-SYNC.git
+cd IB1-JIRA-SYNC
+npm ci
+cp .env.example .env
+```
+
+In a local editor, set your own Jira email and API token in the ignored `.env`.
+Keep `JIRA_BASE_URL=https://scoutmotors.atlassian.net`. Do not enter secrets in
+chat or the website. Then, each time you use the tool:
+
+```bash
+npm run jira:local:write
+```
+
+Open <http://localhost:5184>. This command builds and starts the loopback-only
+app with reviewed writes explicitly enabled.
+
+1. **Load XML** and verify the displayed IB1 name, version, document ID and ECU
+   diagnostic address. Normal and **Base / BBR** block counts are shown.
+   `standardIBNB="true"` identifies BBR; the badge is blue, but classification
+   uses XML data, not color. BBR retains the existing `standard-block` Jira label
+   and the same issue hierarchy as normal blocks.
+2. **Select the matching live ECU** under Traveller PRDFSI-35. Diagnostic-address
+   candidates are suggestions, not an automatic destination. An explicit ECU
+   address in the Jira summary that disagrees with the XML is rejected.
+3. **Compare live Jira**. The backend reads existing blocks and nested steps.
+   If relevant tickets already exist without sync identities, enable **Offer to
+   link existing tickets** and compare again. Only unambiguous matches with the
+   correct name, issue type and parent can be linked; unresolved duplicates stay
+   held. Linking preserves current content unless you explicitly choose a merge.
+4. **Review every change**: use incoming, keep/skip, or merge and edit. Check off
+   each decision. Skipping a new block also requires skipping its proposed steps.
+   Held changes and file-level blockers cannot be bypassed.
+5. **Confirm the ECU and Apply**. Only checked decisions are written. New
+   `Commissioning Step` blocks go under the selected `Electronic Control Unit`;
+   `Workaround` step sub-tasks go under their respective blocks. Accepting a
+   removal marks a ticket not relevant (or labels it if the transition is
+   unavailable); it never deletes it.
+6. Select **Compare Jira again** to verify Jira. Apply re-reads Jira before writing and
+   rejects changed snapshots, expired reviews and reused approvals. Reviews
+   expire after one hour and disappear on server restart. Jira writes are not
+   transactional: partial failures are reported with issue keys, and require a
+   fresh comparison, not replaying the old review.
+
+Browser Apply supports only the confirmed nested PRDFSI hierarchy and existing
+ECUs. Creating a missing ECU remains an explicit CLI operation. XML without
+stable element IDs or a version is blocked from browser Apply.
+Generated HTML remains supported on **Compare IB1 versions**, but not for Jira
+ticket creation: validate an authorized representative report and its identifiers
+before enabling HTML writes. No guessed identities or color-only matches are
+used to modify Jira.
+
+`npm run jira:local:token` remains read only, as does the OAuth prototype.
+The public GitHub Pages website remains a local document preview/comparison tool,
+not a shared Jira backend. Stop the local server to disconnect.
 
 ## Sharing With Teammates
 
@@ -18,8 +89,10 @@ The website and source repository are publicly accessible.
 It contains only the built application, not credentials, sample source documents, or Jira review reports.
 Uploaded files are processed in the visitor's browser. The hosted website never asks for or stores Jira tokens.
 
-Anyone can use the hosted XML preview and comparison without Jira credentials. To read or write Jira,
-each teammate must run the CLI on their own computer with their own Jira email and API token:
+Anyone can use the hosted XML preview and comparison without Jira credentials.
+For the integrated browser workflow without OAuth, use [PH team setup](#ph-team-load-compare-review-apply).
+For live read-only comparison without API tokens or report imports, use the [local OAuth app](#local-oauth-prototype-read-only).
+For the CLI workflow, including Jira writes, each teammate uses their own Jira email and API token:
 
 ```bash
 git clone https://github.com/josephbrooks-scout/IB1-JIRA-SYNC.git
@@ -105,18 +178,108 @@ use `npm run dev` or the local OAuth prototype instead.
 
 ### Website Deployment
 
-The [Pages workflow](.github/workflows/pages.yml) validates `main` and uploads only `dist/`
+The [Pages workflow](.github/workflows/pages.yml) validates pull requests and `main`
+on Node.js 22.18 and 24, including production Chromium browser tests, and uploads only `dist/`
 to GitHub Pages. Enable **Settings → Pages → Source: GitHub Actions** on GitHub.
 It requires no Jira credentials or repository secrets. Every push to `main` redeploys the site.
 Pages is enabled using GitHub Actions for this public repository. Private repository
 Pages availability depends on the GitHub account plan.
 
+### Team Handover and Release Checklist
+
+The supported team setup is the public preview website plus a **personal local
+Jira app on each teammate's computer**. The public website cannot write to Jira.
+Do not host the local token server centrally or share its `.env`.
+
+Before handing over a release:
+
+- Share the [user guide](docs/user-guide.md) and the team handout
+  ([PDF](docs/IB1-Jira-Tickets-Team-Instructions.pdf) /
+  [Word](docs/IB1-Jira-Tickets-Team-Instructions.docx)) with the team and walk
+  through the guide's demo script. Their screenshots use only synthetic sample data.
+  When the workflow or UI changes, update the Word handout and export the PDF again.
+- Commit and publish the reviewed changes. Uncommitted changes on one computer
+  are not available to teammates and are not deployed to Pages.
+- Run the [development checks](#development-checks) from a clean `npm ci`
+  installation. Wait for both Node.js CI jobs and the Pages deployment to pass.
+  Record the released Git commit so teammates can confirm they use the same code.
+- Have another teammate follow [PH team setup](#ph-team-load-compare-review-apply)
+  from a fresh clone using their own account. Verify access to PRDFSI-35 and the
+  intended ECU; your account's success does not prove their permissions.
+- Open the deployed website, load `tests/fixtures/ib1-jira-sample.xml`, and verify
+  ten planned tickets. On **Compare IB1 versions**, load `samples/baseline.xml`
+  and `samples/new-version.xml` and verify additions and changes.
+- On the teammate's computer, run `npm run jira:local:write`, load an authorized
+  representative XML, select the correct ECU, and compare. Confirm normal and
+  BBR blocks, nested steps, document/version identity, and existing-ticket links.
+- Before relying on live writes, obtain explicit approval for a disposable test
+  ECU and the proposed changes. Apply a small reviewed creation/update/removal
+  sequence there and compare again. Automated mocks do **not** prove the live
+  project's create/edit permissions, required fields, parent rules, or workflow
+  transitions. Do not use production tickets as a test destination.
+- Assign a backup maintainer with repository, Actions and Pages access. Confirm
+  who can resolve Jira permission/workflow problems and how teammates reach them.
+  Do not make availability depend on one person's laptop or credentials.
+
+For updates, stop the local server with `Ctrl+C`, keep your ignored `.env`
+private, run `git pull --ff-only` and `npm ci`, then restart with
+`npm run jira:local:write`. If Git reports local changes, stop and resolve them
+with the maintainer; do not discard them blindly.
+
+#### Recovery Without the Original Maintainer
+
+| Symptom | Action |
+| --- | --- |
+| `EADDRINUSE` / port 5184 already in use | Check the terminal already running the app; do not start a second copy or stop an unfamiliar process. Use `Ctrl+C` in the known server terminal before restarting. |
+| Jira 401 / 403 | Check your own token, expiry, site and permissions. Edit `.env` locally and restart. Never borrow another user's credentials. |
+| Review expired, reused, or Jira changed | Compare again and review the new snapshot. Old approvals cannot be replayed. |
+| Apply reports a partial failure or the connection is lost | Some writes may already exist. Preserve the displayed issue keys/error locally, refresh and compare Jira again before any retry. Do not delete/recreate tickets or replay approvals. There is no transactional rollback. |
+| Wrong ECU, missing IDs/version, duplicate tickets, or held actions | Stop Apply; resolve the source/destination or Jira mapping. Do not bypass blockers to make the button work. |
+| Pages is unavailable or stale | Check the release's Actions run and Pages deployment with the backup maintainer. A teammate can still run their local build; the public site is not its backend. |
+
+Jira HTTP attempts time out after 30 seconds; rate-limited/read requests can retry.
+An interrupted write has an unknown outcome until Jira is read again. A repeated
+pagination token or incomplete search page fails explicitly rather than returning
+a partial hierarchy.
+
+### Personal Local Token Connection (Read Only)
+
+To use the browser app solely with your own existing Jira API token, without
+Atlassian sign-in, keep `JIRA_BASE_URL`, `JIRA_EMAIL`, and `JIRA_API_TOKEN` in
+your ignored `.env` file. This mode is restricted to `https://scoutmotors.atlassian.net`
+and accessible ECUs under PRDFSI-35.
+
+```bash
+npm run build
+npm run jira:local:token
+```
+
+Open <http://localhost:5184>. The app automatically reads accessible ECUs using
+the configured account. Upload XML, select the matching **Live Jira ECU**, and
+select **Compare XML with live Jira**. No browser login, OAuth app setup, CSV
+export, or report import is required. Credentials stay server-side; the browser
+is not given the token or account email. Invalid or expired credentials produce
+an explicit error. Update `.env` locally and restart the server to change them.
+
+This is a **personal, loopback-only connection**, not a shared account service.
+Anyone able to access this local server can read Jira content as the configured
+account. Do not expose it on the network or deploy it for teammates. Stop the
+server to disconnect; there is no OAuth/browser logout in this mode. The token
+remains in your local `.env` until you remove it, and stopping does not revoke it
+in Atlassian. Draft review choices are available in the browser, but no Jira
+write endpoints or live approval exports are enabled.
+
+The OAuth alternative below remains available using `npm run jira:local`;
+the authentication mode is explicitly selected at startup and never silently
+falls back to the other credentials.
+
 ### Local OAuth Prototype (Read Only)
 
-This is a local proof of connection, not a deployed backend for GitHub Pages.
+This is a local read-only comparison app, not a deployed backend for GitHub Pages.
 It reads PRDFSI-35 and its descendant issues using the signed-in user's Jira
-permissions. It does not yet compare those results against XML or produce a
-review report, and exposes no Jira write endpoints. Existing report review and
+permissions, compares an IB1 XML against a selected existing ECU, and displays the
+proposed changes in the app. No Jira CSV exports or review-report imports are needed.
+It exposes no Jira write endpoints or live approval exports; existing CLI review and
 approval requirements remain unchanged.
 
 1. In the Atlassian developer console, create one OAuth 2.0 integration for the tool.
@@ -129,7 +292,37 @@ approval requirements remain unchanged.
    This file is ignored by Git and Vite does not load it.
 4. Run `npm run build`, then `npm run jira:local` from the repository directory.
 5. Open <http://localhost:5184>, select **Connect Jira**, and authorize access
-   to `scoutmotors.atlassian.net`. Then select **Load / refresh PRDFSI-35**.
+   to `scoutmotors.atlassian.net`. Accessible ECUs load automatically on return;
+   **Refresh ECU list** rereads the hierarchy.
+6. Load the IB1 XML, select its corresponding **Live Jira ECU**, and select
+   **Compare XML with live Jira**. Only accessible `Electronic Control Unit`
+   issues under PRDFSI-35 are accepted, and the project must be PRDFSI.
+7. Inspect proposed additions, changes, version refreshes, and removals beside
+   current Jira content. Unchanged tickets are counted separately. Sync safety
+   blockers and possible duplicates remain visible; no changes are applied.
+8. Use the decision cards above the descriptions to choose **Use incoming data**,
+   **Keep original data**, or **Merge and edit** (new tickets offer **Skip new ticket**).
+   Check **I reviewed this change and confirm my decision** to track review progress,
+   then use **Next unreviewed** to continue. Held actions retain their restricted choices.
+   Merges need both a nonempty summary and description before check-off.
+
+The XML and planning options are sent only to the loopback backend when you
+select Compare. They are parsed in memory, not saved or uploaded to Jira.
+Comparison requests are limited to 5 MiB including JSON encoding; malformed XML
+and DTD/entity declarations are rejected. The backend builds its own plan rather
+than trusting browser-supplied ticket descriptions. Changing the XML, destination,
+or planning settings hides the previous comparison; refreshing or disconnecting
+clears it. Every comparison rereads Jira. Hidden issues cannot be compared, and
+the results are not a guarantee of complete project coverage.
+
+Live comparisons support session-only draft decisions, not executable approvals:
+there is no approval-file download or Apply button. Review choices, edits, and
+check-offs are cleared when the comparison is refreshed, the XML/destination/settings
+change, the user disconnects, or the page reloads. Changing a decision or merge text
+requires checking it off again. The progress count does not bypass blockers or
+parent dependencies. To write, regenerate a CLI report and
+complete the existing approval workflow. OAuth write permissions and integrated
+browser apply remain a separate future milestone.
 
 The server binds only to `127.0.0.1`. Use `localhost`, not a network IP or
 `127.0.0.1`, in the browser so cookies, host validation, and callback URLs match.
@@ -175,14 +368,14 @@ Open the URL printed by Vite. It is usually:
 http://localhost:5173/
 ```
 
-The home page is the Jira ticket preview. For writing to Jira, also follow the one-time setup under [Jira Sync](#jira-sync-writes-to-jira).
+The home page is the Jira ticket preview. For writing to Jira from the browser, follow [PH team setup](#ph-team-load-compare-review-apply); the [Jira Sync](#jira-sync-writes-to-jira) CLI is also available.
 
 ## Jira Ticket Preview (Dry Run)
 
-The home page turns one IB1 XML into the Jira tickets it would create: an `Electronic Control Unit` parent, one `Commissioning Step` child per block, and one `Workaround` sub-task per IB1 step. Each step ticket is nested under its block ticket. The page itself sends nothing to Jira; you review the plan and can export it. Use `npm run jira:sync` (below) to write to Jira.
+The home page turns one IB1 XML into the Jira tickets it would create: an `Electronic Control Unit` parent, one `Commissioning Step` child per block, and one `Workaround` sub-task per IB1 step. Each step ticket is nested under its block ticket. Previewing sends nothing to Jira; you review the plan and can export it. The local OAuth app additionally supports live read-only comparison. Use the [local reviewed browser workflow](#ph-team-load-compare-review-apply) or `npm run jira:sync` (below) to write to Jira.
 
-- Load the IB1 `.xml`. HTML reports are rejected because they lack the stable ids used to update tickets later.
-- Follow **Load document → Preview tickets → Review changes**. The first two stages only preview the XML; the review stage requires a separate Jira dry-run report.
+- Load the IB1 `.xml`. HTML reports remain supported for document comparison, but ticket creation requires XML until representative report identifiers are validated.
+- On the public site, follow **Load document → Preview tickets → Review changes**. The first two stages only preview the XML; the review stage requires a separate Jira dry-run report. In the local OAuth app, the third step is **Compare live Jira**, which reads Jira directly without importing a report; **Review a CLI report instead** keeps the existing file-based workflow available.
 - Enter an `Existing ECU ticket (optional)` (for example `PRDFSI-150`) to attach the children to it; leave it blank to plan a new ECU ticket. Expand `Find this ECU in Jira` on the ECU card to see its lookup query.
 - Expand **Advanced settings** to change the project, issue types, labels, or ticket structure. `Block + steps` is the default: a block ticket with separate nested step sub-tasks. `Block only` puts step details in the block description; `Step only` creates flat step tickets under the ECU.
 - Expand **Download ticket plan** for `Export Jira CSV` (for the Jira Cloud CSV importer) or `Export JSON` (the full plan).
@@ -205,7 +398,7 @@ How IB1 content maps to tickets is described in [docs/jira-ticket-mapping.md](do
 
 One-time setup:
 
-1. Create an API token at <https://id.atlassian.com/manage-profile/security/api-tokens> (ideally for a service account).
+1. Create your own API token at <https://id.atlassian.com/manage-profile/security/api-tokens>. Do not share account credentials.
 2. Copy `.env.example` to `.env` and fill in `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN`. The defaults use `Commissioning Step` for block tickets and `Workaround` for step sub-tasks; both issue types must be available in the Jira project. `.env` is git-ignored; never commit it.
 
 ```bash
@@ -305,8 +498,22 @@ Before sharing changes to the tool itself, run:
 ```bash
 npm run lint
 npm test
-npm run build
+npx playwright install chromium
+npm run test:e2e
 ```
+
+`test:e2e` type-checks and builds the production bundle, then runs Chromium
+checks for XML preview, downloads, document comparison, invalid-file recovery,
+ECU diagnostic-address matching,
+CLI approvals/merge edits, local read-only mode, and reviewed Apply gates.
+Browser tests intercept all network requests and use synthetic Jira responses;
+they never connect to Jira or use `.env`. Unit/backend tests cover sync planning,
+nested writes, stale/expired/replayed approvals and partial failures.
+CI installs Chromium and its Linux dependencies automatically.
+
+Run `npm audit` when preparing a release and evaluate tooling separately from
+runtime dependencies (`npm audit --omit=dev`). Do not blindly use
+`npm audit fix --force`: it can change major versions and break the tool.
 
 ## Troubleshooting
 

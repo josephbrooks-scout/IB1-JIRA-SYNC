@@ -107,7 +107,7 @@ export function OfflineSnapshot({ plan }: { plan: JiraTicketPlan | null }) {
           }} />
         </label>
         {result?.comparisonError && <p role="alert">{result.comparisonError}</p>}
-        <button type="button" disabled={loading || baselineLoading} onClick={() => {
+        <button type="button" className="export-button" disabled={loading || baselineLoading} onClick={() => {
           setIssues(baseline?.issues ?? []); setFiles([]); setEcuKey(''); setEcuSearch(''); setError('')
           setLoadedAt(baseline ? new Date().toLocaleString() : '')
         }}>{baseline ? 'Reset to baseline' : 'Clear snapshot'}</button>
