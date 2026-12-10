@@ -381,7 +381,7 @@ The home page turns one IB1 XML into the Jira tickets it would create: an `Elect
 - On the public site, follow **Load document → Preview tickets → Review changes**. The first two stages only preview the XML; the review stage requires a separate Jira dry-run report. In the local OAuth app, the third step is **Compare live Jira**, which reads Jira directly without importing a report; **Review a CLI report instead** keeps the existing file-based workflow available.
 - Enter an `Existing ECU ticket (optional)` (for example `PRDFSI-150`) to attach the children to it; leave it blank to plan a new ECU ticket. Expand `Find this ECU in Jira` on the ECU card to see its lookup query.
 - Expand **Advanced settings** to change the project, issue types, labels, or ticket structure. `Block only` is the default: one block ticket with step details in its description. `Block + steps` adds a `Workaround` sub-task per step; `Step only` creates flat step tickets under the ECU (CLI only).
-- Expand **Download ticket plan** for `Export Jira CSV` (for the Jira Cloud CSV importer) or `Export JSON` (the full plan).
+- Expand **Download ticket plan** for `Export Jira CSV` (for the Jira Cloud CSV importer) or `Export JSON` (the full plan). For IB1 files that cover several ECUs, `Export manual review sheet` lists the steps for the other ECUs, which are not turned into tickets.
 
 The interface uses the supplied Scout brand reference: Harvest Orange (`#FF5432`), Chalk (`#FAF9F5`), and Moonstone (`#131F26`). System sans-serif and monospace fonts are used until licensed Scout font files and a standalone wordmark asset are supplied; no Scout logo is recreated from the reference image. Added, changed, and removed items use distinct text labels and semantic colors as well as filter counts.
 
@@ -390,6 +390,7 @@ The same plan is available from the command line (needs Node.js 22.18 or newer, 
 ```bash
 npm run jira:plan -- path/to/IB1_0044_EPS.xml --parent PRDFSI-150
 npm run jira:plan -- path/to/IB1_0044_EPS.xml --parent PRDFSI-150 --label Mule --label VFF --format csv --out eps.csv
+npm run jira:plan -- path/to/IB1_81xx_Radarbelt.xml --format review --out radar-manual-review.csv
 npm run jira:plan -- --help
 ```
 

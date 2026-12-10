@@ -9,7 +9,8 @@ import {
   type PlannedTicket,
   type XmlNode,
 } from './ib1JiraPlan.ts'
-import { ticketWikiDescription, toJiraCsv, toJiraWikiMarkup, toPlanJson } from './exporters.ts'
+import { ticketWikiDescription, toJiraCsv, toJiraWikiMarkup, toManualReviewCsv, toPlanJson } from './exporters.ts'
+import { ManualReviewPanel } from './ManualReviewPanel.tsx'
 import { TicketWorkflow } from './TicketWorkflow.tsx'
 import { OfflineSnapshot } from './OfflineComparison.tsx'
 import { LocalJiraConnection } from './LocalJiraConnection.tsx'
@@ -318,6 +319,17 @@ export function JiraPreview({ hidden }: { hidden?: boolean }) {
                   >
                     Export JSON
                   </button>
+                  {plan.manualReview.length ? (
+                    <button
+                      className="export-button"
+                      type="button"
+                      onClick={() =>
+                        downloadText(`${exportBaseName(plan)}-manual-review.csv`, toManualReviewCsv(plan), 'text/csv')
+                      }
+                    >
+                      Export manual review sheet
+                    </button>
+                  ) : null}
                 </div>
               </details>
             </div>
@@ -329,6 +341,15 @@ export function JiraPreview({ hidden }: { hidden?: boolean }) {
                 <li key={warning}>{warning}</li>
               ))}
             </ul>
+          ) : null}
+
+          {plan.manualReview.length ? (
+            <ManualReviewPanel
+              plan={plan}
+              onDownload={() =>
+                downloadText(`${exportBaseName(plan)}-manual-review.csv`, toManualReviewCsv(plan), 'text/csv')
+              }
+            />
           ) : null}
 
           <section className="diff-workspace" aria-label="Planned tickets">

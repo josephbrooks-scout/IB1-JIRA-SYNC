@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { DOMParser } from '@xmldom/xmldom'
 import { buildJiraTicketPlan, ecuIdFromSummary, type JiraPlanOptions, type XmlNode } from '../src/jira/ib1JiraPlan.ts'
-import { escapeWiki, ticketWikiDescription, toJiraCsv, toPlanJson } from '../src/jira/exporters.ts'
+import { escapeWiki, ticketWikiDescription, toJiraCsv, toManualReviewCsv, toPlanJson } from '../src/jira/exporters.ts'
 
 const fixture = readFileSync(new URL('./fixtures/ib1-jira-sample.xml', import.meta.url), 'utf8')
 
@@ -195,6 +195,66 @@ describe('buildJiraTicketPlan', () => {
     expect(result.tickets[0].fields.Group).toBe('Commissioning')
     expect(result.tickets[1].fields.Group).toBe('Commissioning > Nested checks')
     expect(result.tickets[1].path).toContain('Nested checks')
+  })
+
+  describe('IB1 documents covering several ECUs', () => {
+    const multiEcu = (stepTag = 'MRR_FrCe') => buildJiraTicketPlan(
+      parse(`
+        <IB-1 version="1.2">
+          <NAME>81xx_Radarbelt</NAME>
+          <DIAG-INFOS>
+            <DIAG-INFO><DESC>MRR Front Center</DESC><ECU-ID>8178</ECU-ID></DIAG-INFO>
+            <DIAG-INFO><DESC>SRR Front Left</DESC><ECU-ID>8109</ECU-ID></DIAG-INFO>
+          </DIAG-INFOS>
+          <PROCEDURES>
+            <PROCEDURE id="p">
+              <NAME>Commissioning Radar belt</NAME>
+              <BLOCK id="flash"><NAME>flash_and_config</NAME></BLOCK>
+              <BLOCK id="activate">
+                <NAME>Activation of the Production Mode</NAME>
+                <PARAMETERS>
+                  <PARAMETER id="p1"><KEY>P_mode</KEY><DESC>[${stepTag}]: Activate</DESC><DEFAULT>active</DEFAULT></PARAMETER>
+                  <PARAMETER id="p2"><KEY>P_mode</KEY><DESC>[SRR_FrLe]: Activate</DESC><DEFAULT>active</DEFAULT></PARAMETER>
+                </PARAMETERS>
+                <STEPS>
+                  <STEP id="s1"><NAME>[${stepTag}]: Activate Production Mode</NAME></STEP>
+                  <STEP id="s2"><NAME>[SRR_FrLe]: Activate Production Mode</NAME></STEP>
+                </STEPS>
+              </BLOCK>
+              <BLOCK id="other-only">
+                <NAME>Side calibration</NAME>
+                <STEPS><STEP id="s3"><NAME>[SRR_FrLe]: Calibrate</NAME></STEP></STEPS>
+              </BLOCK>
+            </PROCEDURE>
+          </PROCEDURES>
+        </IB-1>
+      `),
+      'radar.xml',
+    )
+
+    it('keeps only the first ECU\'s steps and lists everything else on the manual review sheet', () => {
+      const result = multiEcu()
+      const activation = result.tickets.find((ticket) => ticket.summary === 'Activation of the Production Mode')!
+      const description = ticketWikiDescription(activation)
+
+      expect(result.reviewReasons).toEqual([])
+      expect(result.tickets.map((ticket) => ticket.summary)).toEqual(['flash_and_config', 'Activation of the Production Mode'])
+      expect(description).toContain('MRR_FrCe\\]: Activate Production Mode')
+      expect(description).not.toContain('SRR_FrLe')
+      expect(description.match(/\|P_mode\|/g)).toHaveLength(1)
+      expect(result.manualReview.map((item) => [item.ecuId, item.block, item.step])).toEqual([
+        ['All', 'flash_and_config', ''],
+        ['All', 'Side calibration', ''],
+        ['8109', 'Activation of the Production Mode', '[SRR_FrLe]: Activate Production Mode'],
+        ['8109', 'Side calibration', '[SRR_FrLe]: Calibrate'],
+      ])
+      expect(result.warnings[0]).toMatch(/covers 2 ECUs \(8178, 8109\)\. Only ECU 8178 \(MRR Front Center\)/)
+      expect(toManualReviewCsv(result).split('\r\n')).toHaveLength(5)
+    })
+
+    it('blocks syncing when no step can be matched to the ECU', () => {
+      expect(multiEcu('MRR_Unknown').reviewReasons[0]).toMatch(/no step is tagged for ECU 8178 \(\[mrr_frce\]\)/)
+    })
   })
 })
 

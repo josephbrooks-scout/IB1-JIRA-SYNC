@@ -895,6 +895,10 @@ export function formatSyncReport(syncPlan: SyncPlan, result?: SyncResult): strin
   ]
   const held = syncPlan.actions.filter((action) => action.held)
 
+  if (plan.manualReview.length) {
+    lines.push(`- Manual review: ${plan.manualReview.length} item(s) for other ECUs or shared blocks are not handled for ECU ${plan.ecu.ecuId}; export the sheet with npm run jira:plan -- <IB1.xml> --format review`)
+  }
+
   if (syncPlan.blockers.length) {
     lines.push('', '**Blocked — nothing will be written for this file:**', ...syncPlan.blockers.map((blocker) => `- ${blocker}`))
   }

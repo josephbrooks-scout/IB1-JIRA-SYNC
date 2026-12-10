@@ -131,6 +131,11 @@ Use the IB1 source XML. Generated HTML reports work only on **Compare IB1 versio
 - Select any ticket to see exactly what will be written. **Jira markup** shows the raw description.
 - Read the warnings in the yellow box. Identity problems, such as missing IDs or a missing version, will
   block Apply.
+- **IB1 files that cover several ECUs** (for example the Radar belt, which lists 9 radar sensors): the tool
+  handles only the document's first ECU (`DIAG-INFO`, for example 8178). Steps tagged for another sensor,
+  such as `[SRR_FrLe]: …`, are left out of its tickets. A **Manual review sheet** box lists those steps by ECU,
+  plus the shared blocks that have no sensor tag. Select **Download review sheet (CSV)** and handle those items
+  by hand.
 - Leave **Advanced settings** unchanged. The default ticket structure is **Block only**. **Block + steps**
   also creates a Workaround sub-task per step; **Step only** cannot be applied from the browser.
 
@@ -264,6 +269,7 @@ On the website you can also preview tickets without any setup. Load an XML, then
 | Red diagnostic address message | Choose the ECU whose summary contains the document's diagnostic address. |
 | `This review expired or was already applied` or `Jira changed since this review` | Select **Compare XML with live Jira** again and redo your decisions. |
 | Blocker about missing IDs, missing version, or an older document | Ask the IB1 author for a complete, versioned XML export. |
+| Blocker: `This IB1 lists several ECU IDs …, but no step is tagged for ECU …` | The step names don't carry a sensor tag that matches the first `DIAG-INFO` ECU. Check the IB1 by hand or ask the IB1 author. |
 | Held item: `possible duplicate of PRDFSI-…` | Select **Offer to link existing tickets** and compare again. If it is still held, resolve the duplicate in Jira first. |
 | Blocker: `… tickets would be updated and reopened, above the limit of 25` | Check that such a large change is expected. If it is, ask the maintainer to apply it with the command-line tool. |
 | `HTML reports can be viewed on Compare IB1 versions…` | Use the IB1 source XML to create tickets. |

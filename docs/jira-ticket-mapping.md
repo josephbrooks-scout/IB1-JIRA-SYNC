@@ -28,6 +28,17 @@ If the ECU ticket already exists, enter its key (`--parent PRDFSI-150` on the CL
 
 If no `ECU-ID` exists, the 4-character prefix of the IB1 name is used and a warning is shown.
 
+### IB1 documents that cover several ECUs
+
+Some IB1 files, such as `81xx_Radarbelt`, list several `DIAG-INFO` ECU IDs, one per sensor. The tool handles only the first one (for example 8178, `MRR Front Center`):
+
+- Each `DIAG-INFO/DESC` gives a sensor tag: the first word, then the first two letters of each following word (`MRR Front Center` → `MRR_FrCe`, `SRR Side Left` → `SRR_SiLe`).
+- Steps and block parameters whose name or description starts with `[tag]` are kept only if the tag belongs to the handled ECU. Untagged steps are kept.
+- A block whose steps all belong to other ECUs gets no ticket.
+- Everything left out is put on the **manual review sheet**: other ECUs' steps (ECU ID, sensor tag, block, step, action), and blocks with no sensor tag, which are created under the handled ECU only and marked `All` (shared). Download it in the browser or with `npm run jira:plan -- <IB1.xml> --format review --out review.csv`.
+- The ECU description gets an `Other ECUs in this IB1 (handled manually)` table.
+- Apply is blocked only when tagged steps exist but none match the handled ECU.
+
 ## Child tickets
 
 **Block-only mode (default, `--granularity block`):** one `Commissioning Step` ticket per block, titled with the block name, and no step tickets. The block description includes the ECU name and ID, IB1 source, block description and parameters, a `Steps` overview table (#, Step, Action, Runs inside), and then a `Step N: name` section with the full detail of each `STEP`/`HMI-STEP`:

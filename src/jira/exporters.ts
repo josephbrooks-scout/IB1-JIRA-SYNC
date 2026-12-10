@@ -143,6 +143,22 @@ export function toJiraCsv(plan: JiraTicketPlan): string {
   return [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')
 }
 
+export function toManualReviewCsv(plan: JiraTicketPlan): string {
+  const header = ['ECU ID', 'ECU name', 'Sensor tag', 'Block', 'IB1 location', 'Step', 'Action', 'Why it needs a manual check']
+  const rows = plan.manualReview.map((item) => [
+    item.ecuId,
+    item.ecuName,
+    item.sensorTag,
+    item.block,
+    item.path,
+    item.step,
+    item.action,
+    item.reason,
+  ])
+
+  return [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')
+}
+
 export function ticketWikiDescription(ticket: PlannedTicket): string {
   return toJiraWikiMarkup(ticket.sections, ticket.ibKey)
 }

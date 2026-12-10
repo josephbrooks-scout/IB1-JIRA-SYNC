@@ -84,6 +84,18 @@ export type PlanStats = {
   tickets: number
 }
 
+// Content of a multi-ECU IB1 that the tool does not turn into tickets for its ECU and that a person must handle.
+export type ManualReviewItem = {
+  ecuId: string
+  ecuName: string
+  sensorTag: string
+  block: string
+  path: string
+  step: string
+  action: string
+  reason: string
+}
+
 export type JiraTicketPlan = {
   source: PlanSource
   options: JiraPlanOptions
@@ -93,7 +105,10 @@ export type JiraTicketPlan = {
   warnings: string[]
   // Subset of warnings serious enough that an automated sync must stop and wait for a person.
   reviewReasons: string[]
+  manualReview: ManualReviewItem[]
 }
+
+export const SHARED_REVIEW_ECU_ID = 'All'
 
 const ELEMENT_NODE = 1
 const STEP_TAGS = new Set(['STEP', 'HMI-STEP'])
@@ -116,6 +131,19 @@ type StepUnit = {
   notes: string[]
 }
 
+type EcuInfo = { ecuId: string; name: string }
+
+// Set when the IB1 lists several ECU IDs (e.g. a radar belt). Steps are tagged with a sensor such as
+// "[MRR_FrCe]: ..."; the tag is derived from the DIAG-INFO description ("MRR Front Center" -> MRR_FrCe).
+type EcuScope = {
+  ecu: EcuInfo
+  tag: string
+  byTag: Map<string, EcuInfo>
+  ecus: EcuInfo[]
+  taggedSteps: number
+  ownSteps: number
+}
+
 type BuildState = {
   options: JiraPlanOptions
   ecuId: string
@@ -127,6 +155,8 @@ type BuildState = {
   usedKeys: Map<string, number>
   usedSummaries: Map<string, number>
   stats: PlanStats
+  scope: EcuScope | null
+  manualReview: ManualReviewItem[]
 }
 
 export function buildJiraTicketPlan(
@@ -172,6 +202,8 @@ export function buildJiraTicketPlan(
       steps: 0,
       tickets: 0,
     },
+    scope: buildEcuScope(root, ecu.ecuId),
+    manualReview: [],
   }
 
   childElements(child(root, 'PROCEDURES'), 'PROCEDURE').forEach((procedure) => {
@@ -181,6 +213,10 @@ export function buildJiraTicketPlan(
 
   if (state.stats.blocks === 0) {
     flag({ warnings, reviewReasons }, 'No procedure blocks were found in this IB1 document.')
+  }
+
+  if (state.scope) {
+    finishEcuScope(state, ecu)
   }
 
   const duplicateSummaries = Array.from(state.usedSummaries.values()).filter((count) => count > 1)
@@ -201,7 +237,164 @@ export function buildJiraTicketPlan(
     stats: state.stats,
     warnings,
     reviewReasons,
+    manualReview: state.manualReview,
   }
+}
+
+export function sensorTagFromDescription(description: string): string {
+  const [type, ...words] = description.trim().split(/[\s_-]+/).filter(Boolean)
+
+  if (!type || !words.length) {
+    return ''
+  }
+
+  return `${type}_${words.map((word) => word.slice(0, 2)).join('')}`.toLowerCase()
+}
+
+function leadingTag(text: string): string {
+  return /^\s*\[([^\]]+)\]/.exec(text)?.[1].trim() ?? ''
+}
+
+function stepSensorTag(step: XmlNode): string {
+  return leadingTag(textOf(step, 'NAME') || textOf(step, 'DESC'))
+}
+
+function buildEcuScope(root: XmlNode, ecuId: string): EcuScope | null {
+  const ecus: EcuInfo[] = []
+
+  childElements(child(root, 'DIAG-INFOS'), 'DIAG-INFO').forEach((info) => {
+    const id = textOf(info, 'ECU-ID')
+
+    if (id && !ecus.some((ecu) => ecu.ecuId === id)) {
+      ecus.push({ ecuId: id, name: textOf(info, 'DESC') })
+    }
+  })
+
+  if (ecus.length < 2) {
+    return null
+  }
+
+  const byTag = new Map<string, EcuInfo>()
+
+  ecus.forEach((ecu) => {
+    const tag = sensorTagFromDescription(ecu.name)
+
+    if (tag && !byTag.has(tag)) {
+      byTag.set(tag, ecu)
+    }
+  })
+
+  const own = ecus.find((ecu) => ecu.ecuId === ecuId) ?? ecus[0]
+
+  return { ecu: own, tag: sensorTagFromDescription(own.name), byTag, ecus, taggedSteps: 0, ownSteps: 0 }
+}
+
+function isOwnContent(scope: EcuScope | null, tag: string): boolean {
+  return !scope || !tag || tag.toLowerCase() === scope.tag
+}
+
+// Keeps only this ECU's steps (and untagged shared steps); everything else goes on the manual review sheet.
+function applyEcuScope(
+  state: BuildState,
+  units: StepUnit[],
+  where: { block: string; path: string },
+): StepUnit[] {
+  const scope = state.scope
+
+  if (!scope) {
+    return units
+  }
+
+  const kept: StepUnit[] = []
+  let tagged = 0
+
+  units.forEach((unit) => {
+    const tag = stepSensorTag(unit.element)
+
+    if (tag) {
+      tagged += 1
+      scope.taggedSteps += 1
+    }
+
+    if (isOwnContent(scope, tag)) {
+      if (tag) scope.ownSteps += 1
+      kept.push(unit)
+      return
+    }
+
+    const owner = scope.byTag.get(tag.toLowerCase())
+
+    state.manualReview.push({
+      ecuId: owner?.ecuId ?? '?',
+      ecuName: owner?.name ?? '',
+      sensorTag: tag,
+      ...where,
+      step: singleLine(textOf(unit.element, 'NAME')),
+      action: describeStepAction(unit.element),
+      reason: owner
+        ? `Step for ECU ${owner.ecuId}; not created under ${scope.ecu.ecuId}.`
+        : `Sensor tag [${tag}] matches no ECU in this IB1; not created under ${scope.ecu.ecuId}.`,
+    })
+  })
+
+  if (!tagged) {
+    state.manualReview.push({
+      ecuId: SHARED_REVIEW_ECU_ID,
+      ecuName: 'Shared by all ECUs',
+      sensorTag: '',
+      ...where,
+      step: '',
+      action: '',
+      reason: `Block has no sensor-specific steps; created under ${scope.ecu.ecuId} only. Check whether the other ECUs need it.`,
+    })
+  } else if (!kept.length) {
+    state.manualReview.push({
+      ecuId: SHARED_REVIEW_ECU_ID,
+      ecuName: '',
+      sensorTag: '',
+      ...where,
+      step: '',
+      action: '',
+      reason: `Block has no steps for ECU ${scope.ecu.ecuId}; no ticket created.`,
+    })
+  }
+
+  return kept
+}
+
+function finishEcuScope(state: BuildState, ecu: PlannedEcu) {
+  const scope = state.scope!
+  const others = scope.ecus.filter((other) => other.ecuId !== scope.ecu.ecuId)
+  const order = new Map([SHARED_REVIEW_ECU_ID, ...scope.ecus.map((item) => item.ecuId)].map((id, index) => [id, index]))
+  const rank = (id: string) => order.get(id) ?? order.size
+
+  state.manualReview.sort((a, b) => rank(a.ecuId) - rank(b.ecuId))
+
+  const otherSteps = state.manualReview.filter((item) => item.step).length
+  const sharedBlocks = state.manualReview.filter((item) => item.ecuId === SHARED_REVIEW_ECU_ID && !item.step).length
+  const ecuList = scope.ecus.map((item) => item.ecuId).join(', ')
+
+  if (scope.taggedSteps && !scope.ownSteps) {
+    flag(
+      state,
+      `This IB1 lists several ECU IDs (${ecuList}), but no step is tagged for ECU ${scope.ecu.ecuId}${scope.tag ? ` ([${scope.tag}])` : ''}. Check the IB1 manually before creating tickets.`,
+    )
+  } else {
+    state.warnings.push(
+      `This IB1 covers ${scope.ecus.length} ECUs (${ecuList}). Only ECU ${scope.ecu.ecuId}${scope.ecu.name ? ` (${scope.ecu.name})` : ''} is handled here: ${otherSteps} step(s) for other ECUs and ${sharedBlocks} shared block(s) are listed on the manual review sheet.`,
+    )
+  }
+
+  ecu.sections.push({
+    kind: 'table',
+    title: 'Other ECUs in this IB1 (handled manually)',
+    headers: ['ECU ID', 'Name', 'Steps not created here'],
+    rows: others.map((other) => [
+      other.ecuId,
+      other.name,
+      String(state.manualReview.filter((item) => item.ecuId === other.ecuId).length),
+    ]),
+  })
 }
 
 type Notices = { warnings: string[]; reviewReasons: string[] }
@@ -257,13 +450,18 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
     'KD relevant': yesNo(attr(block, 'KD-relevant')),
     Optional: yesNo(attr(block, 'optional')),
   })
-  const units = collectStepUnits(block)
+  const allUnits = collectStepUnits(block)
+  const units = applyEcuScope(state, allUnits, { block: blockTitle, path: blockPath.join(' > ') })
 
   state.stats.blocks += 1
   state.stats.steps += units.length
 
   if (isStandard) {
     state.stats.standardBlocks += 1
+  }
+
+  if (allUnits.length && !units.length) {
+    return
   }
 
   if (units.length) {
@@ -323,7 +521,9 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
     blockSections.push({ kind: 'text', title: 'Block description', text: blockDescription })
   }
 
-  const parameterRows = childElements(child(block, 'PARAMETERS'), 'PARAMETER').map((parameter) => [
+  const parameterRows = childElements(child(block, 'PARAMETERS'), 'PARAMETER')
+    .filter((parameter) => isOwnContent(state.scope, leadingTag(textOf(parameter, 'DESC'))))
+    .map((parameter) => [
     textOf(parameter, 'KEY'),
     textOf(parameter, 'VALUE'),
     textOf(parameter, 'DEFAULT'),
@@ -739,13 +939,6 @@ function buildEcu(
   if (!ecuId) {
     ecuId = /^(?:IB1_)?([0-9A-F]{4})_/i.exec(source.ibName)?.[1] ?? 'unknown'
     flag(notices, `No DIAG-INFO ECU-ID was found; using "${ecuId}" from the IB1 name to identify the ECU.`)
-  }
-
-  if (new Set(ecuIds).size > 1) {
-    flag(
-      notices,
-      `This IB1 lists several ECU IDs (${Array.from(new Set(ecuIds)).join(', ')}). Tickets are assigned to ${ecuId}.`,
-    )
   }
 
   const pdx = child(primaryInfo, 'PDX')
