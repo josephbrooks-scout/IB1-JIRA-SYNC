@@ -41,6 +41,8 @@ Some IB1 files, such as `81xx_Radarbelt`, list several `DIAG-INFO` ECU IDs, one 
 
 ## Child tickets
 
+**Commissioning time:** the ECU ticket gets a `Commissioning time (IBNZ)` section with the IB1's IBNZ estimation, commitment and reason (`IB-DESCRIPTION/IBNZ`) and the total IBNZ VSI of all blocks that got a ticket. Each block ticket shows its own `IBNZ VSI [s]`.
+
 **Block-only mode (default, `--granularity block`):** one `Commissioning Step` ticket per block, titled with the block name, and no step tickets. The block description includes the ECU name and ID, IB1 source (including the block's LAS, Area and IBNZ VSI), block description, a `Conditions` section when the block has conditions enabled (build up, general, dependencies, resources, miscellaneous, manual operations), a `Block parameters` table with the same columns as the IB Editor (Key, Description, Datatype, Value, Default Value, Parameter Type, Changeable), a `Steps` overview table (#, Step, Action, Runs inside), and then a `Step N: name` section with the full detail of each `STEP`/`HMI-STEP`:
 
 The ECU name comes from the matched ECU ticket's Jira **Summary** when syncing to an existing ECU; when creating a new ECU, it comes from the IB1 name.

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { DOMParser } from '@xmldom/xmldom'
 import { buildJiraTicketPlan, ecuIdFromSummary, type JiraPlanOptions, type XmlNode } from '../src/jira/ib1JiraPlan.ts'
-import { escapeWiki, ticketWikiDescription, toJiraCsv, toManualReviewCsv, toPlanJson } from '../src/jira/exporters.ts'
+import { escapeWiki, ticketWikiDescription, toJiraCsv, toJiraWikiMarkup, toManualReviewCsv, toPlanJson } from '../src/jira/exporters.ts'
 
 const fixture = readFileSync(new URL('./fixtures/ib1-jira-sample.xml', import.meta.url), 'utf8')
 
@@ -315,6 +315,16 @@ describe('exporters', () => {
     expect(wiki).toContain('*IBNZ VSI \\[s\\]:* 0.1')
     expect(wiki).toContain('h4. Conditions\n*Build up conditions:* Voltage ok\n*General conditions:* vehicle speed < 2km/h\n*Manual operations:* yes')
     expect(wiki).not.toContain('Conditions dependencies')
+  })
+
+  it('puts the IB1 commissioning time and the total block VSI on the ECU ticket', () => {
+    for (const granularity of ['block', 'step'] as const) {
+      const wiki = toJiraWikiMarkup(plan({ granularity }).ecu.sections)
+
+      expect(wiki).toContain(
+        'h4. Commissioning time (IBNZ)\n*IBNZ estimation:* 12.0\n*IBNZ commitment:* 23.5\n*IBNZ reason:* per seat ECU\n*Total block IBNZ VSI \\[s\\]:* 0.35 (2 blocks)',
+      )
+    }
   })
 
   it('writes block parameters with the IB Editor columns, including the description', () => {

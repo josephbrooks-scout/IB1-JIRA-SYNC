@@ -219,6 +219,8 @@ export function buildJiraTicketPlan(
     finishEcuScope(state, ecu)
   }
 
+  addBlockTimeTotal(state, ecu)
+
   const duplicateSummaries = Array.from(state.usedSummaries.values()).filter((count) => count > 1)
 
   if (duplicateSummaries.length) {
@@ -981,6 +983,17 @@ function buildEcu(
   })
   const sections: DescriptionSection[] = [{ kind: 'fields', title: 'IB1 source', rows: Object.entries(fields) }]
 
+  const ibnz = child(ibDescription, 'IBNZ')
+  const commissioningTime = cleanFields({
+    'IBNZ estimation': textOf(ibnz, 'IBNZ-ESTIMATION'),
+    'IBNZ commitment': textOf(ibnz, 'IBNZ-COMMITMENT'),
+    'IBNZ reason': textOf(ibnz, 'REASON'),
+  })
+
+  if (Object.keys(commissioningTime).length) {
+    sections.push({ kind: 'fields', title: COMMISSIONING_TIME_TITLE, rows: Object.entries(commissioningTime) })
+  }
+
   if (objectives.length) {
     sections.push({ kind: 'list', title: 'Objectives', items: objectives })
   }
@@ -1007,6 +1020,41 @@ function buildEcu(
     fields,
     slaves,
     sections,
+  }
+}
+
+const COMMISSIONING_TIME_TITLE = 'Commissioning time (IBNZ)'
+
+// Adds up the IBNZ VSI of every block that got a ticket (each block once, even when it is split into step tickets).
+function addBlockTimeTotal(state: BuildState, ecu: PlannedEcu) {
+  const vsiByBlock = new Map<string, number>()
+
+  state.tickets.forEach((ticket) => {
+    const vsi = ticket.fields['IBNZ VSI [s]']
+
+    if (ticket.blockKey && vsi && Number.isFinite(Number(vsi))) {
+      vsiByBlock.set(ticket.blockKey, Number(vsi))
+    }
+  })
+
+  if (!vsiByBlock.size) {
+    return
+  }
+
+  const total = Array.from(vsiByBlock.values()).reduce((sum, value) => sum + value, 0)
+  const row: [string, string] = [
+    'Total block IBNZ VSI [s]',
+    `${Number(total.toFixed(3))} (${vsiByBlock.size} block${vsiByBlock.size === 1 ? '' : 's'})`,
+  ]
+  const existing = ecu.sections.find(
+    (section): section is Extract<DescriptionSection, { kind: 'fields' }> =>
+      section.kind === 'fields' && section.title === COMMISSIONING_TIME_TITLE,
+  )
+
+  if (existing) {
+    existing.rows.push(row)
+  } else {
+    ecu.sections.splice(1, 0, { kind: 'fields', title: COMMISSIONING_TIME_TITLE, rows: [row] })
   }
 }
 

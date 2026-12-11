@@ -7,6 +7,11 @@
     <OBJECTIVES>
       <OBJECTIVE>Commission the test ECU</OBJECTIVE>
     </OBJECTIVES>
+    <IBNZ>
+      <IBNZ-ESTIMATION>12.0</IBNZ-ESTIMATION>
+      <IBNZ-COMMITMENT>23.5</IBNZ-COMMITMENT>
+      <REASON>per seat ECU</REASON>
+    </IBNZ>
     <SLAVES>
       <SLAVE id="slave-1">
         <NAME>Test Sensor</NAME>
@@ -36,6 +41,9 @@
         <NAME_EN>SFD unlock</NAME_EN>
         <DESC>Unlocks *protected* diagnostics | standard</DESC>
         <CATEGORY>Security</CATEGORY>
+        <IBNZ>
+          <VSI>0.25</VSI>
+        </IBNZ>
         <PARAMETERS>
           <PARAMETER id="param-std" optional="false" changeable="true" type="input">
             <KEY>unlock_type</KEY>
