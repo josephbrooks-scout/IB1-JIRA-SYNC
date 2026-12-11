@@ -309,7 +309,7 @@ describe('exporters', () => {
   it('writes block parameters with the IB Editor columns, including the description', () => {
     const wiki = ticketWikiDescription(plan({ granularity: 'block' }).tickets[0])
 
-    expect(wiki).toContain('||Key||Description||Datatype||Value||Default Value||Parameter Type||Changeable||Optional||')
-    expect(wiki).toContain('|unlock_type|Specifies how the ECU is unlocked. \\\\ FST - production unlock|string|FST| |input|yes|no|')
+    expect(wiki).toContain('||Key||Description||Datatype||Value||Default Value||Parameter Type||Changeable||')
+    expect(wiki).toContain('|unlock_type|Specifies how the ECU is unlocked. \\\\ FST - production unlock|string|FST| |input|yes|')
   })
 })

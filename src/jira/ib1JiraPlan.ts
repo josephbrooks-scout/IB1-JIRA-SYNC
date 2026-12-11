@@ -532,14 +532,13 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
       textOf(parameter, 'DEFAULT'),
       attr(parameter, 'type'),
       yesNo(attr(parameter, 'changeable')),
-      yesNo(attr(parameter, 'optional')),
     ])
 
   if (parameterRows.length) {
     blockSections.push({
       kind: 'table',
       title: 'Block parameters',
-      headers: ['Key', 'Description', 'Datatype', 'Value', 'Default Value', 'Parameter Type', 'Changeable', 'Optional'],
+      headers: ['Key', 'Description', 'Datatype', 'Value', 'Default Value', 'Parameter Type', 'Changeable'],
       rows: parameterRows,
     })
   }
