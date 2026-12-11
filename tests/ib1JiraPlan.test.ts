@@ -197,6 +197,59 @@ describe('buildJiraTicketPlan', () => {
     expect(result.tickets[1].path).toContain('Nested checks')
   })
 
+  it('includes device steps and production adjustments (ignored DTCs) with their LAS', () => {
+    const result = buildJiraTicketPlan(
+      parse(`
+        <IB-1>
+          <NAME>8145_Climatronic</NAME>
+          <PRODUCTION-ADJUSTMENTS>
+            <IGNORED-DTCS>
+              <IGNORED-DTC id="dtc">
+                <DTC-TI>B1234F0</DTC-TI>
+                <ERRORCODE>Sensor fault</ERRORCODE>
+                <STATUS-OF-DTC>passive</STATUS-OF-DTC>
+                <AREA>ZP8</AREA>
+                <LAS>12A</LAS>
+                <TNR>All</TNR>
+                <SW-V>0100</SW-V>
+                <SW-V>0101</SW-V>
+                <END-DATE>EOP</END-DATE>
+                <START-DATE>2025-07-22</START-DATE>
+                <REASON>Product</REASON>
+              </IGNORED-DTC>
+            </IGNORED-DTCS>
+          </PRODUCTION-ADJUSTMENTS>
+          <PROCEDURES>
+            <PROCEDURE id="procedure">
+              <NAME>P</NAME>
+              <BLOCK id="block">
+                <NAME>Wait for system</NAME>
+                <STEPS>
+                  <DEVICE-STEP id="device-step">
+                    <NAME>Feedback from system</NAME>
+                    <DEVICE-PARAMETERS>
+                      <DEVICE-PARAMETER id="device-parameter"><KEY>timeout</KEY><VALUE>30</VALUE></DEVICE-PARAMETER>
+                    </DEVICE-PARAMETERS>
+                  </DEVICE-STEP>
+                </STEPS>
+              </BLOCK>
+            </PROCEDURE>
+          </PROCEDURES>
+        </IB-1>
+      `),
+      'device.xml',
+    )
+    const blockWiki = ticketWikiDescription(result.tickets[0])
+
+    expect(result.stats.steps).toBe(1)
+    expect(blockWiki).toContain('|1|Feedback from system|Device: timeout| |')
+    expect(blockWiki).toContain('*Step type:* Device step (IB device)')
+    expect(blockWiki).toContain('h4. Device parameters\n||Key||Description||Datatype||Value||Default Value||\n|timeout| | |30| |')
+    expect(toJiraWikiMarkup(result.ecu.sections)).toContain(
+      '|B1234F0|Sensor fault|passive|ZP8|12A|All|0100, 0101| |2025-07-22|EOP| | |Product|',
+    )
+  })
+
   describe('IB1 documents covering several ECUs', () => {
     const multiEcu = (stepTag = 'MRR_FrCe') => buildJiraTicketPlan(
       parse(`

@@ -41,6 +41,10 @@ Some IB1 files, such as `81xx_Radarbelt`, list several `DIAG-INFO` ECU IDs, one 
 
 ## Child tickets
 
+**Production adjustments:** the ECU ticket lists every `PRODUCTION-ADJUSTMENTS/IGNORED-DTCS/IGNORED-DTC` (DTC-TI, error code, status, area, LAS, TNR, SW versions, description, start/end date, KPM, AWE, reason). LAS is optional in the IB1 (on blocks, device blocks and ignored DTCs), so empty cells are normal.
+
+**Device steps:** `DEVICE-STEP`s are handled like `STEP`/`HMI-STEP`, with step type `Device step (IB device)` and a `Device parameters` table.
+
 **Commissioning time:** the ECU ticket gets a `Commissioning time (IBNZ)` section with the IB1's IBNZ estimation, commitment and reason (`IB-DESCRIPTION/IBNZ`) and the total IBNZ VSI of all blocks that got a ticket. Each block ticket shows its own `IBNZ VSI [s]`.
 
 **Block-only mode (default, `--granularity block`):** one `Commissioning Step` ticket per block, titled with the block name, and no step tickets. The block description includes the ECU name and ID, IB1 source (including the block's LAS, Area and IBNZ VSI), block description, a `Conditions` section when the block has conditions enabled (build up, general, dependencies, resources, miscellaneous, manual operations), a `Block parameters` table with the same columns as the IB Editor (Key, Description, Datatype, Value, Default Value, Parameter Type, Changeable), a `Steps` overview table (#, Step, Action, Runs inside), and then a `Step N: name` section with the full detail of each `STEP`/`HMI-STEP`:

@@ -111,7 +111,7 @@ export type JiraTicketPlan = {
 export const SHARED_REVIEW_ECU_ID = 'All'
 
 const ELEMENT_NODE = 1
-const STEP_TAGS = new Set(['STEP', 'HMI-STEP'])
+const STEP_TAGS = new Set(['STEP', 'HMI-STEP', 'DEVICE-STEP'])
 const CONDITIONAL_TAGS = new Set(['BRANCH', 'IF', 'ELSEIF', 'ELSE'])
 const MAX_SUMMARY_LENGTH = 255
 
@@ -489,7 +489,7 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
     units.forEach((unit) => {
       const stepElement = unit.element
       const isHmi = stepElement.nodeName === 'HMI-STEP'
-      const stepName = singleLine(textOf(stepElement, 'NAME')) || (isHmi ? 'HMI step' : 'Step')
+      const stepName = singleLine(textOf(stepElement, 'NAME')) || defaultStepName(stepElement)
       const stepPath = [...blockPath, ...unit.loops.map((loop) => `Loop: ${loop}`), stepName]
 
       pushTicket(state, {
@@ -498,14 +498,14 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
         kind: isHmi ? 'hmi-step' : 'step',
         issueType: options.childIssueType,
         summary: `[${blockTitle}] ${stepName}`,
-        labels: sanitizeLabels([...baseLabels, 'ib1-step', ...(isHmi ? ['hmi'] : [])]),
+        labels: sanitizeLabels([...baseLabels, 'ib1-step', ...(isHmi ? ['hmi'] : []), ...(stepElement.nodeName === 'DEVICE-STEP' ? ['device'] : [])]),
         path: stepPath,
         blockKey,
         blockName: blockTitle,
         fields: cleanFields({
           ...blockFields,
           Step: stepName,
-          'Step type': isHmi ? 'HMI step (worker interaction)' : 'Diagnostic step',
+          'Step type': stepTypeLabel(stepElement),
           Action: describeStepAction(stepElement),
           'Runs inside': unit.loops.join(' > '),
           Cyclic: yesNo(attr(stepElement, 'cyclic')),
@@ -572,10 +572,9 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
   if (options.granularity !== 'nested') {
     // Full per-step detail, so one block ticket carries everything a step ticket would have.
     units.forEach((unit, index) => {
-      const isHmi = unit.element.nodeName === 'HMI-STEP'
-      const stepName = singleLine(textOf(unit.element, 'NAME')) || (isHmi ? 'HMI step' : 'Step')
+      const stepName = singleLine(textOf(unit.element, 'NAME')) || defaultStepName(unit.element)
       const overview = cleanFields({
-        'Step type': isHmi ? 'HMI step (worker interaction)' : 'Diagnostic step',
+        'Step type': stepTypeLabel(unit.element),
         Action: describeStepAction(unit.element),
         'Runs inside': unit.loops.join(' > '),
         Cyclic: yesNo(attr(unit.element, 'cyclic')),
@@ -616,7 +615,7 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
     units.forEach((unit) => {
       const stepElement = unit.element
       const isHmi = stepElement.nodeName === 'HMI-STEP'
-      const stepName = singleLine(textOf(stepElement, 'NAME')) || (isHmi ? 'HMI step' : 'Step')
+      const stepName = singleLine(textOf(stepElement, 'NAME')) || defaultStepName(stepElement)
       const stepPath = [...blockPath, ...unit.loops.map((loop) => `Loop: ${loop}`), stepName]
 
       pushTicket(state, {
@@ -625,7 +624,7 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
         kind: isHmi ? 'hmi-step' : 'step',
         issueType: options.stepIssueType,
         summary: `[${blockTitle}] ${stepName}`,
-        labels: sanitizeLabels([...baseLabels, 'ib1-step', ...(isHmi ? ['hmi'] : [])]),
+        labels: sanitizeLabels([...baseLabels, 'ib1-step', ...(isHmi ? ['hmi'] : []), ...(stepElement.nodeName === 'DEVICE-STEP' ? ['device'] : [])]),
         path: stepPath,
         blockKey,
         blockName: blockTitle,
@@ -633,7 +632,7 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
         fields: cleanFields({
           ...blockFields,
           Step: stepName,
-          'Step type': isHmi ? 'HMI step (worker interaction)' : 'Diagnostic step',
+          'Step type': stepTypeLabel(stepElement),
           Action: describeStepAction(stepElement),
           'Runs inside': unit.loops.join(' > '),
           Cyclic: yesNo(attr(stepElement, 'cyclic')),
@@ -849,6 +848,23 @@ function stepSections(step: XmlNode, state: BuildState): DescriptionSection[] {
     attr(parameter, 'type'),
   ])
 
+  const deviceRows = childElements(child(step, 'DEVICE-PARAMETERS'), 'DEVICE-PARAMETER').map((parameter) => [
+    textOf(parameter, 'KEY'),
+    textOf(parameter, 'DESC'),
+    textOf(parameter, 'DATATYPE'),
+    resolveValue(child(parameter, 'VALUE-PROXY'), state) || textOf(parameter, 'VALUE'),
+    textOf(parameter, 'DEFAULT'),
+  ])
+
+  if (deviceRows.length) {
+    sections.push({
+      kind: 'table',
+      title: 'Device parameters',
+      headers: ['Key', 'Description', 'Datatype', 'Value', 'Default Value'],
+      rows: deviceRows,
+    })
+  }
+
   if (hmiRows.length) {
     sections.push({
       kind: 'table',
@@ -869,7 +885,31 @@ function stepSections(step: XmlNode, state: BuildState): DescriptionSection[] {
   return sections
 }
 
+function stepTypeLabel(step: XmlNode): string {
+  if (step.nodeName === 'HMI-STEP') {
+    return 'HMI step (worker interaction)'
+  }
+
+  return step.nodeName === 'DEVICE-STEP' ? 'Device step (IB device)' : 'Diagnostic step'
+}
+
+function defaultStepName(step: XmlNode): string {
+  if (step.nodeName === 'HMI-STEP') {
+    return 'HMI step'
+  }
+
+  return step.nodeName === 'DEVICE-STEP' ? 'Device step' : 'Step'
+}
+
 function describeStepAction(step: XmlNode): string {
+  if (step.nodeName === 'DEVICE-STEP') {
+    const keys = childElements(child(step, 'DEVICE-PARAMETERS'), 'DEVICE-PARAMETER')
+      .map((parameter) => textOf(parameter, 'KEY'))
+      .filter(Boolean)
+
+    return keys.length ? `Device: ${truncate(keys.join(', '), 80)}` : 'Device interaction'
+  }
+
   if (step.nodeName === 'HMI-STEP') {
     const outputText = childElements(child(step, 'HMI-PARAMETERS'), 'HMI-PARAMETER')
       .map((parameter) => textOf(child(parameter, 'VALUE-PROXY'), 'VALUE') || textOf(parameter, 'VALUE'))
@@ -1000,6 +1040,31 @@ function buildEcu(
 
   if (odxNames.length) {
     sections.push({ kind: 'list', title: 'ODX files', items: odxNames })
+  }
+
+  const ignoredDtcs = childElements(child(child(root, 'PRODUCTION-ADJUSTMENTS'), 'IGNORED-DTCS'), 'IGNORED-DTC')
+
+  if (ignoredDtcs.length) {
+    sections.push({
+      kind: 'table',
+      title: 'Production adjustments (ignored DTCs)',
+      headers: ['DTC-TI', 'Error code', 'Status', 'Area', 'LAS', 'TNR', 'SW version', 'Description', 'Start date', 'End date', 'KPM', 'AWE', 'Reason'],
+      rows: ignoredDtcs.map((dtc) => [
+        textOf(dtc, 'DTC-TI'),
+        textOf(dtc, 'ERRORCODE'),
+        textOf(dtc, 'STATUS-OF-DTC'),
+        textOf(dtc, 'AREA'),
+        textOf(dtc, 'LAS'),
+        textOf(dtc, 'TNR'),
+        childElements(dtc, 'SW-V').map((version) => normalizeText(version.textContent)).filter(Boolean).join(', '),
+        textOf(dtc, 'DESC'),
+        textOf(dtc, 'START-DATE'),
+        textOf(dtc, 'END-DATE'),
+        textOf(dtc, 'KPM'),
+        textOf(dtc, 'AWE'),
+        textOf(dtc, 'REASON'),
+      ]),
+    })
   }
 
   if (slaves.length) {
