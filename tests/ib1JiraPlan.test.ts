@@ -370,13 +370,17 @@ describe('exporters', () => {
     expect(wiki).not.toContain('Conditions dependencies')
   })
 
-  it('puts the IB1 commissioning time and the total block VSI on the ECU ticket', () => {
+  it('keeps commissioning time on the applicable blocks, not the ECU', () => {
     for (const granularity of ['block', 'step'] as const) {
-      const wiki = toJiraWikiMarkup(plan({ granularity }).ecu.sections)
-
-      expect(wiki).toContain(
-        'h4. Commissioning time (IBNZ)\n*IBNZ estimation:* 12.0\n*IBNZ commitment:* 23.5\n*IBNZ reason:* per seat ECU\n*Total block IBNZ VSI \\[s\\]:* 0.35 (2 blocks)',
-      )
+      const result = plan({ granularity })
+      expect(toJiraWikiMarkup(result.ecu.sections)).not.toContain('IBNZ')
+      const unlock = result.tickets.find((ticket) => ticket.sourceId === 'block-std')!
+      expect(ticketWikiDescription(unlock)).toContain('h4. Commissioning time (IBNZ)\n*IBNZ VSI \\[s\\]:* 0.25')
+      expect(ticketWikiDescription(unlock)).not.toContain('per seat ECU')
+      const reset = result.tickets.find((ticket) => ticket.sourceId === (granularity === 'block' ? 'block-reset' : 'step-reset'))!
+      expect(ticketWikiDescription(reset)).toContain('h4. Commissioning time (IBNZ)\n*IBNZ VSI \\[s\\]:* 0.1')
+      const untimed = result.tickets.find((ticket) => ticket.blockName === 'button_worker_check')!
+      expect(ticketWikiDescription(untimed)).not.toContain('Commissioning time (IBNZ)')
     }
   })
 

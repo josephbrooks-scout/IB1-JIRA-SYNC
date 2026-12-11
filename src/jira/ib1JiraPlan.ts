@@ -219,8 +219,6 @@ export function buildJiraTicketPlan(
     finishEcuScope(state, ecu)
   }
 
-  addBlockTimeTotal(state, ecu)
-
   const duplicateSummaries = Array.from(state.usedSummaries.values()).filter((count) => count > 1)
 
   if (duplicateSummaries.length) {
@@ -453,11 +451,16 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
     Optional: yesNo(attr(block, 'optional')),
     LAS: textOf(block, 'LAS'),
     Area: textOf(block, 'AREA'),
-    // VSI-VERIFIED / VSI-SERIES are the assumed tag names; no sample IB1 fills them yet.
+  })
+  // VSI-VERIFIED / VSI-SERIES are the assumed tag names; no sample IB1 fills them yet.
+  const commissioningTime = cleanFields({
     'IBNZ VSI [s]': textOf(child(block, 'IBNZ'), 'VSI'),
     'IBNZ VSI Verified [s]': textOf(child(block, 'IBNZ'), 'VSI-VERIFIED'),
     'IBNZ VSI Series [s]': textOf(child(block, 'IBNZ'), 'VSI-SERIES'),
   })
+  const timeSections: DescriptionSection[] = Object.keys(commissioningTime).length
+    ? [{ kind: 'fields', title: 'Commissioning time (IBNZ)', rows: Object.entries(commissioningTime) }]
+    : []
   const conditionSections = blockConditionSections(block)
   const allUnits = collectStepUnits(block)
   const units = applyEcuScope(state, allUnits, { block: blockTitle, path: blockPath.join(' > ') })
@@ -513,6 +516,7 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
         sections: [
           ...ibSourceSections(state, blockFields, unit.loops),
           ...conditionSections,
+          ...timeSections,
           ...stepSections(stepElement, state),
           ...(unit.notes.length
             ? [{ kind: 'list' as const, title: 'Conditional handling', items: unit.notes }]
@@ -532,6 +536,7 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
   }
 
   blockSections.push(...conditionSections)
+  blockSections.push(...timeSections)
 
   const parameterRows = childElements(child(block, 'PARAMETERS'), 'PARAMETER')
     .filter((parameter) => isOwnContent(state.scope, leadingTag(textOf(parameter, 'DESC'))))
@@ -1023,17 +1028,6 @@ function buildEcu(
   })
   const sections: DescriptionSection[] = [{ kind: 'fields', title: 'IB1 source', rows: Object.entries(fields) }]
 
-  const ibnz = child(ibDescription, 'IBNZ')
-  const commissioningTime = cleanFields({
-    'IBNZ estimation': textOf(ibnz, 'IBNZ-ESTIMATION'),
-    'IBNZ commitment': textOf(ibnz, 'IBNZ-COMMITMENT'),
-    'IBNZ reason': textOf(ibnz, 'REASON'),
-  })
-
-  if (Object.keys(commissioningTime).length) {
-    sections.push({ kind: 'fields', title: COMMISSIONING_TIME_TITLE, rows: Object.entries(commissioningTime) })
-  }
-
   if (objectives.length) {
     sections.push({ kind: 'list', title: 'Objectives', items: objectives })
   }
@@ -1085,41 +1079,6 @@ function buildEcu(
     fields,
     slaves,
     sections,
-  }
-}
-
-const COMMISSIONING_TIME_TITLE = 'Commissioning time (IBNZ)'
-
-// Adds up the IBNZ VSI of every block that got a ticket (each block once, even when it is split into step tickets).
-function addBlockTimeTotal(state: BuildState, ecu: PlannedEcu) {
-  const vsiByBlock = new Map<string, number>()
-
-  state.tickets.forEach((ticket) => {
-    const vsi = ticket.fields['IBNZ VSI [s]']
-
-    if (ticket.blockKey && vsi && Number.isFinite(Number(vsi))) {
-      vsiByBlock.set(ticket.blockKey, Number(vsi))
-    }
-  })
-
-  if (!vsiByBlock.size) {
-    return
-  }
-
-  const total = Array.from(vsiByBlock.values()).reduce((sum, value) => sum + value, 0)
-  const row: [string, string] = [
-    'Total block IBNZ VSI [s]',
-    `${Number(total.toFixed(3))} (${vsiByBlock.size} block${vsiByBlock.size === 1 ? '' : 's'})`,
-  ]
-  const existing = ecu.sections.find(
-    (section): section is Extract<DescriptionSection, { kind: 'fields' }> =>
-      section.kind === 'fields' && section.title === COMMISSIONING_TIME_TITLE,
-  )
-
-  if (existing) {
-    existing.rows.push(row)
-  } else {
-    ecu.sections.splice(1, 0, { kind: 'fields', title: COMMISSIONING_TIME_TITLE, rows: [row] })
   }
 }
 
