@@ -523,19 +523,23 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
 
   const parameterRows = childElements(child(block, 'PARAMETERS'), 'PARAMETER')
     .filter((parameter) => isOwnContent(state.scope, leadingTag(textOf(parameter, 'DESC'))))
+    // Same columns and order as the IB Editor's Parameter table.
     .map((parameter) => [
-    textOf(parameter, 'KEY'),
-    textOf(parameter, 'VALUE'),
-    textOf(parameter, 'DEFAULT'),
-    textOf(parameter, 'DATATYPE'),
-    yesNo(attr(parameter, 'optional')),
-  ])
+      textOf(parameter, 'KEY'),
+      textOf(parameter, 'DESC'),
+      textOf(parameter, 'DATATYPE'),
+      textOf(parameter, 'VALUE'),
+      textOf(parameter, 'DEFAULT'),
+      attr(parameter, 'type'),
+      yesNo(attr(parameter, 'changeable')),
+      yesNo(attr(parameter, 'optional')),
+    ])
 
   if (parameterRows.length) {
     blockSections.push({
       kind: 'table',
       title: 'Block parameters',
-      headers: ['Key', 'Value', 'Default', 'Datatype', 'Optional'],
+      headers: ['Key', 'Description', 'Datatype', 'Value', 'Default Value', 'Parameter Type', 'Changeable', 'Optional'],
       rows: parameterRows,
     })
   }

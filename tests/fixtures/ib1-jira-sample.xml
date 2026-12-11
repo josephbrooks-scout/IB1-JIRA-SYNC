@@ -37,8 +37,10 @@
         <DESC>Unlocks *protected* diagnostics | standard</DESC>
         <CATEGORY>Security</CATEGORY>
         <PARAMETERS>
-          <PARAMETER id="param-std" optional="false" type="input">
+          <PARAMETER id="param-std" optional="false" changeable="true" type="input">
             <KEY>unlock_type</KEY>
+            <DESC>Specifies how the ECU is unlocked.
+FST - production unlock</DESC>
             <DATATYPE>string</DATATYPE>
             <VALUE>FST</VALUE>
           </PARAMETER>
