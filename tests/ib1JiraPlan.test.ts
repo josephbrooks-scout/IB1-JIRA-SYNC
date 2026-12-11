@@ -306,6 +306,17 @@ describe('exporters', () => {
     expect(json.tickets[0].descriptionWiki).toContain('h4. Block parameters')
   })
 
+  it('writes block conditions, LAS, area and IBNZ from the IB Editor', () => {
+    const reset = plan({ granularity: 'block' }).tickets.find((ticket) => ticket.summary === 'ECU Reset')!
+    const wiki = ticketWikiDescription(reset)
+
+    expect(wiki).toContain('*LAS:* \\+12A')
+    expect(wiki).toContain('*Area:* No Recommendation')
+    expect(wiki).toContain('*IBNZ VSI \\[s\\]:* 0.1')
+    expect(wiki).toContain('h4. Conditions\n*Build up conditions:* Voltage ok\n*General conditions:* vehicle speed < 2km/h\n*Manual operations:* yes')
+    expect(wiki).not.toContain('Conditions dependencies')
+  })
+
   it('writes block parameters with the IB Editor columns, including the description', () => {
     const wiki = ticketWikiDescription(plan({ granularity: 'block' }).tickets[0])
 

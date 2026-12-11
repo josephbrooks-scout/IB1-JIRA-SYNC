@@ -449,7 +449,14 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
     'P relevant': yesNo(attr(block, 'P-relevant')),
     'KD relevant': yesNo(attr(block, 'KD-relevant')),
     Optional: yesNo(attr(block, 'optional')),
+    LAS: textOf(block, 'LAS'),
+    Area: textOf(block, 'AREA'),
+    // VSI-VERIFIED / VSI-SERIES are the assumed tag names; no sample IB1 fills them yet.
+    'IBNZ VSI [s]': textOf(child(block, 'IBNZ'), 'VSI'),
+    'IBNZ VSI Verified [s]': textOf(child(block, 'IBNZ'), 'VSI-VERIFIED'),
+    'IBNZ VSI Series [s]': textOf(child(block, 'IBNZ'), 'VSI-SERIES'),
   })
+  const conditionSections = blockConditionSections(block)
   const allUnits = collectStepUnits(block)
   const units = applyEcuScope(state, allUnits, { block: blockTitle, path: blockPath.join(' > ') })
 
@@ -503,6 +510,7 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
         }),
         sections: [
           ...ibSourceSections(state, blockFields, unit.loops),
+          ...conditionSections,
           ...stepSections(stepElement, state),
           ...(unit.notes.length
             ? [{ kind: 'list' as const, title: 'Conditional handling', items: unit.notes }]
@@ -520,6 +528,8 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
   if (blockDescription) {
     blockSections.push({ kind: 'text', title: 'Block description', text: blockDescription })
   }
+
+  blockSections.push(...conditionSections)
 
   const parameterRows = childElements(child(block, 'PARAMETERS'), 'PARAMETER')
     .filter((parameter) => isOwnContent(state.scope, leadingTag(textOf(parameter, 'DESC'))))
@@ -628,6 +638,7 @@ function processBlock(block: XmlNode, context: PlanContext, state: BuildState) {
         }),
         sections: [
           ...ibSourceSections(state, blockFields, unit.loops),
+          ...conditionSections,
           ...stepSections(stepElement, state),
           ...(unit.notes.length
             ? [{ kind: 'list' as const, title: 'Conditional handling', items: unit.notes }]
@@ -1121,6 +1132,26 @@ function yesNo(value: string): string {
   }
 
   return value
+}
+
+// Mirrors the IB Editor's Conditions panel; a block only has <CONDITIONS> when "Enable Conditions" is ticked.
+function blockConditionSections(block: XmlNode): DescriptionSection[] {
+  const conditions = child(block, 'CONDITIONS')
+
+  if (!conditions) {
+    return []
+  }
+
+  const rows = Object.entries({
+    'Build up conditions': textOf(conditions, 'BUILDUP-CONDITIONS'),
+    'General conditions': textOf(conditions, 'GENERAL-CONDITIONS'),
+    'Conditions dependencies': textOf(conditions, 'DEPENDENCIES'),
+    'Conditions resources': textOf(conditions, 'RESSOURCES'),
+    'Conditions miscellaneous': textOf(conditions, 'MISCELLANEOUS'),
+    'Manual operations': yesNo(textOf(conditions, 'MANUAL-OPERATIONS')),
+  }).filter(([, value]) => value)
+
+  return [{ kind: 'fields', title: 'Conditions', rows }]
 }
 
 function cleanFields(fields: Record<string, string>): Record<string, string> {

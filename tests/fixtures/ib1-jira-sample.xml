@@ -53,6 +53,17 @@ FST - production unlock</DESC>
         <NAME>ECU Reset</NAME>
         <DESC>Reset the ECU</DESC>
         <DIAGNOSTIC-SESSION>Extended</DIAGNOSTIC-SESSION>
+        <CONDITIONS>
+          <BUILDUP-CONDITIONS>Voltage ok</BUILDUP-CONDITIONS>
+          <GENERAL-CONDITIONS>vehicle speed &lt; 2km/h</GENERAL-CONDITIONS>
+          <DEPENDENCIES></DEPENDENCIES>
+          <MANUAL-OPERATIONS>true</MANUAL-OPERATIONS>
+        </CONDITIONS>
+        <LAS>+12A</LAS>
+        <AREA>No Recommendation</AREA>
+        <IBNZ>
+          <VSI>0.1</VSI>
+        </IBNZ>
         <PARAMETERS>
           <PARAMETER id="param-wait" optional="false" type="input">
             <KEY>wait_after_reset</KEY>
